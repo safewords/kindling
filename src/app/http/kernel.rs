@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use rainier_framework::config::Config;
 use rainier_framework::middleware::{AddHeaders, MiddlewareRegistry, MiddlewareStack};
-use rainier_framework::telemetry::Trace;
+use rainier_framework::request_tagging::Trace;
 
 use crate::app::http::middleware::RequireToken;
 use crate::config::keys::PXE_API_TOKEN;
