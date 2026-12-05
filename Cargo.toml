@@ -22,13 +22,13 @@ path = "src/main.rs"
 # The framework. `sea-orm-executor` gives the native SQLite/MySQL/Postgres
 # driver the inventory lives on. Pinned by git `rev`, so a build is the same
 # build until this line changes; both framework crates move together.
-rainier-framework = { git = "https://github.com/safewords/rainier-framework.git", rev = "7b14cac", features = [
+rainier-framework = { git = "https://github.com/safewords/rainier-framework.git", rev = "412027641dcb336c0ddf7ceb634546abb4ae2ac7", features = [
     "sea-orm-executor",
 ] }
 
 # `#[derive(Entity)]` expands to `::rainier_orm::…`, an absolute path, so the
 # crate defining a model needs the ORM as a direct dependency.
-rainier-orm = { git = "https://github.com/safewords/rainier-framework.git", rev = "7b14cac" }
+rainier-orm = { git = "https://github.com/safewords/rainier-framework.git", rev = "412027641dcb336c0ddf7ceb634546abb4ae2ac7" }
 
 async-trait = "0.1"
 chrono = { version = "0.4", features = ["clock", "serde"] }
@@ -62,7 +62,7 @@ toml_edit = "0.25"
 # install.wim. SMB 2/3 with NTLMv2 and signing; built on RustCrypto. Only the
 # local filesystem backend, which confines every open to the share with
 # `cap-std`.
-smb-server = { version = "0.12.1", default-features = false, features = ["localfs"] }
+smb-server = { version = "0.12.2", default-features = false, features = ["localfs"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }
