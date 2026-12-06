@@ -22,13 +22,13 @@ path = "src/main.rs"
 # The framework. `sea-orm-executor` gives the native SQLite/MySQL/Postgres
 # driver the inventory lives on. Pinned by git `rev`, so a build is the same
 # build until this line changes; both framework crates move together.
-rainier-framework = { git = "https://github.com/safewords/rainier-framework.git", rev = "412027641dcb336c0ddf7ceb634546abb4ae2ac7", features = [
+rainier-framework = { git = "https://github.com/safewords/rainier-framework.git", rev = "d0939186dec7b4ea4db6e6902f753f56953b6304", features = [
     "sea-orm-executor",
 ] }
 
 # `#[derive(Entity)]` expands to `::rainier_orm::…`, an absolute path, so the
 # crate defining a model needs the ORM as a direct dependency.
-rainier-orm = { git = "https://github.com/safewords/rainier-framework.git", rev = "412027641dcb336c0ddf7ceb634546abb4ae2ac7" }
+rainier-orm = { git = "https://github.com/safewords/rainier-framework.git", rev = "d0939186dec7b4ea4db6e6902f753f56953b6304" }
 
 async-trait = "0.1"
 chrono = { version = "0.4", features = ["clock", "serde"] }
