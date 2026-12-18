@@ -7,17 +7,20 @@
 //! started — which on a boot server, where every listener failing looks the
 //! same, is worth more than it would be elsewhere.
 //!
-//! **Open, like the read API.** Everything sent here is something
-//! `GET /api/hosts` or `GET /api/events` would hand to anyone who asked, so
-//! requiring the token to *watch* would protect nothing and would make the
-//! live view the one screen that breaks without it. That is also why no
-//! origin check: a page on another site that opened this socket would learn
-//! what it could already `fetch`. What keeps that true is
-//! [`LiveUpdate`](crate::app::services::LiveUpdate) — it has no variant that
-//! can carry a secret.
+//! **Behind the token, like the API it mirrors.** Everything sent here is
+//! something `GET /api/hosts` or `GET /api/events` would return, and those
+//! need the token, so this does too. A browser cannot put a header on a
+//! WebSocket and a token in the address would end up in every access log, so
+//! it is presented as the **first message**: `auth <token>`. Until that
+//! arrives the socket is subscribed to nothing and is sent nothing, and one
+//! that has not said it within a few seconds is closed. With no token
+//! configured the upgrade itself is refused, as the API is.
 //!
-//! **One way.** The browser sends only a heartbeat. Everything that changes
-//! anything stays on the HTTP API, behind the token, where it already is.
+//! No origin check, because nothing here rides on a cookie: a page on another
+//! site can open the socket and will be closed for not knowing the token.
+//!
+//! **One way.** After that the browser sends only a heartbeat. Everything that
+//! changes anything stays on the HTTP API.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -30,7 +33,17 @@ use rainier_framework::websocket::{Message, SocketId};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::task::AbortHandle;
 
+use crate::app::http::middleware::require_token::constant_time_eq;
 use crate::app::services::{LiveFeed, LiveUpdate};
+
+/// How long a new connection has to present the token.
+///
+/// The browser sends it the moment the socket opens. This is only how long a
+/// connection that never will is allowed to stay.
+const AUTH_WITHIN: Duration = Duration::from_secs(10);
+
+/// What the first message starts with.
+const AUTH_PREFIX: &str = "auth ";
 
 /// How long a browser may say nothing before it is presumed gone.
 ///
@@ -47,22 +60,44 @@ const CHECK_EVERY: Duration = Duration::from_secs(15);
 
 pub struct LiveSocket {
     feed: LiveFeed,
-    /// One forwarding task per open connection, so `on_close` can stop it.
-    /// Without that the task would outlive its socket until the next message
-    /// happened to fail to send — which on a quiet network is never.
+    /// The API token, or `None` when none is configured and the feed is
+    /// closed.
+    token: Option<String>,
+    /// One task per open connection, so `on_close` can stop it. Without that
+    /// the task would outlive its socket until the next message happened to
+    /// fail to send — which on a quiet network is never.
     connections: Mutex<HashMap<SocketId, Connection>>,
 }
 
-struct Connection {
-    forwarder: AbortHandle,
-    /// When the browser was last heard from, in Unix seconds.
-    heard: Arc<AtomicI64>,
+enum Connection {
+    /// Connected, and has not presented the token yet. Subscribed to nothing.
+    Unproven {
+        /// Closes the socket if the token never comes.
+        deadline: AbortHandle,
+    },
+    Watching {
+        forwarder: AbortHandle,
+        /// When the browser was last heard from, in Unix seconds.
+        heard: Arc<AtomicI64>,
+    },
+}
+
+impl Connection {
+    fn stop(&self) {
+        match self {
+            Connection::Unproven { deadline } => deadline.abort(),
+            Connection::Watching { forwarder, .. } => forwarder.abort(),
+        }
+    }
 }
 
 impl LiveSocket {
-    pub fn new(feed: LiveFeed) -> Self {
+    /// An empty or whitespace-only token is no token, as it is for the API.
+    pub fn new(feed: LiveFeed, token: impl Into<String>) -> Self {
+        let token = token.into();
         Self {
             feed,
+            token: Some(token.trim().to_string()).filter(|token| !token.is_empty()),
             connections: Mutex::new(HashMap::new()),
         }
     }
@@ -78,11 +113,17 @@ impl LiveSocket {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
-}
 
-#[async_trait]
-impl WebSocketHandler for LiveSocket {
-    async fn on_connect(&self, socket: &Socket) -> Result<()> {
+    fn is_the_token(&self, message: &Message) -> bool {
+        let (Some(expected), Some(text)) = (&self.token, message.as_text()) else {
+            return false;
+        };
+        text.strip_prefix(AUTH_PREFIX)
+            .is_some_and(|given| constant_time_eq(given.trim().as_bytes(), expected.as_bytes()))
+    }
+
+    /// Greet a connection that has proved itself, and start forwarding.
+    fn watch(&self, socket: &Socket) -> Result<()> {
         // Subscribed before the greeting goes out, so a change that happens
         // while the browser is reading the greeting is not lost between them.
         let mut changes = self.feed.subscribe();
@@ -126,24 +167,69 @@ impl WebSocketHandler for LiveSocket {
             }
         });
 
-        self.lock().insert(
+        let replaced = self.lock().insert(
             socket.id(),
-            Connection {
+            Connection::Watching {
                 forwarder: forwarder.abort_handle(),
                 heard,
+            },
+        );
+        if let Some(replaced) = replaced {
+            replaced.stop();
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl WebSocketHandler for LiveSocket {
+    /// With no token configured there is nothing a client could present, so
+    /// the upgrade is refused outright — closed, like the API.
+    fn authorize(&self, _request: &rainier_framework::http::Request) -> bool {
+        self.token.is_some()
+    }
+
+    async fn on_connect(&self, socket: &Socket) -> Result<()> {
+        // Nothing is sent and nothing is subscribed to yet. The only thing
+        // started is the clock on presenting the token.
+        let unproven = socket.clone();
+        let deadline = tokio::spawn(async move {
+            tokio::time::sleep(AUTH_WITHIN).await;
+            let _ = unproven.close_with("no token presented");
+        });
+
+        self.lock().insert(
+            socket.id(),
+            Connection::Unproven {
+                deadline: deadline.abort_handle(),
             },
         );
         Ok(())
     }
 
-    /// The only thing a browser sends is a heartbeat, and anything it sends
-    /// counts as one. The reply is how the browser knows the server is still
-    /// there — a browser cannot see WebSocket ping frames.
+    /// The first message is the token. After that the only thing a browser
+    /// sends is a heartbeat, and anything it sends counts as one. The reply is
+    /// how the browser knows the server is still there — a browser cannot see
+    /// WebSocket ping frames.
     async fn on_message(&self, socket: &Socket, message: Message) -> Result<()> {
-        if let Some(connection) = self.lock().get(&socket.id()) {
-            connection
-                .heard
-                .store(Utc::now().timestamp(), Ordering::Relaxed);
+        let proven = match self.lock().get(&socket.id()) {
+            Some(Connection::Watching { heard, .. }) => {
+                heard.store(Utc::now().timestamp(), Ordering::Relaxed);
+                true
+            }
+            Some(Connection::Unproven { .. }) => false,
+            // Closed already; a frame that was in flight.
+            None => return Ok(()),
+        };
+
+        if !proven {
+            if self.is_the_token(&message) {
+                return self.watch(socket);
+            }
+            // One try. Whatever this was, it was not the token, and saying
+            // which of "wrong" and "malformed" would be telling a stranger
+            // something.
+            return socket.close_with("unauthorised");
         }
 
         match message.as_text() {
@@ -156,7 +242,7 @@ impl WebSocketHandler for LiveSocket {
 
     async fn on_close(&self, socket: &Socket) {
         if let Some(connection) = self.lock().remove(&socket.id()) {
-            connection.forwarder.abort();
+            connection.stop();
         }
     }
 }
@@ -189,13 +275,106 @@ mod tests {
         }
     }
 
+    const TOKEN: &str = "s3cret";
+
+    /// Connect and present the token, as the admin interface does.
+    async fn connect(handler: &LiveSocket, socket: &Socket) {
+        handler.on_connect(socket).await.unwrap();
+        handler
+            .on_message(socket, Message::text(format!("auth {TOKEN}")))
+            .await
+            .unwrap();
+    }
+
+    fn request() -> rainier_framework::http::Request {
+        rainier_framework::http::Request::builder()
+            .uri("/ws/live")
+            .build()
+    }
+
     #[tokio::test]
-    async fn a_browser_is_greeted_and_then_hears_every_change() {
+    async fn nothing_is_sent_to_a_connection_that_has_not_presented_the_token() {
         let feed = LiveFeed::new();
-        let handler = LiveSocket::new(feed.clone());
+        let handler = LiveSocket::new(feed.clone(), TOKEN);
         let (socket, mut rx) = socket();
 
         handler.on_connect(&socket).await.unwrap();
+        assert_eq!(feed.watchers(), 0, "not even subscribed");
+
+        feed.publish(|| LiveUpdate::HostForgotten {
+            mac: "18:66:da:11:22:33".into(),
+        });
+        tokio::task::yield_now().await;
+        assert!(rx.try_recv().is_err(), "no greeting and no change");
+    }
+
+    #[tokio::test]
+    async fn a_wrong_token_closes_the_connection_without_a_word() {
+        for attempt in ["auth nope", "auth ", "ping", "s3cret", "AUTH s3cret"] {
+            let feed = LiveFeed::new();
+            let handler = LiveSocket::new(feed.clone(), TOKEN);
+            let (socket, mut rx) = socket();
+            handler.on_connect(&socket).await.unwrap();
+
+            handler
+                .on_message(&socket, Message::text(attempt))
+                .await
+                .unwrap();
+
+            let outbound = rx.try_recv().expect("closed at once");
+            assert!(
+                matches!(outbound, Outbound::Close(_)),
+                "`{attempt}`: {outbound:?}"
+            );
+            assert_eq!(feed.watchers(), 0, "`{attempt}`");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_that_never_presents_the_token_is_closed() {
+        let handler = LiveSocket::new(LiveFeed::new(), TOKEN);
+        let (socket, mut rx) = socket();
+        handler.on_connect(&socket).await.unwrap();
+        // Let the deadline start its clock before the clock is moved.
+        tokio::task::yield_now().await;
+
+        tokio::time::advance(AUTH_WITHIN + Duration::from_secs(1)).await;
+
+        let outbound = tokio::time::timeout(Duration::from_secs(1), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(outbound, Outbound::Close(_)), "{outbound:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_that_presented_the_token_is_not_closed_by_the_deadline() {
+        let handler = LiveSocket::new(LiveFeed::new(), TOKEN);
+        let (socket, mut rx) = socket();
+        connect(&handler, &socket).await;
+        assert_eq!(next(&mut rx).await["type"], "hello");
+
+        tokio::time::advance(AUTH_WITHIN + Duration::from_secs(1)).await;
+        tokio::task::yield_now().await;
+        assert!(rx.try_recv().is_err(), "still open, nothing more said");
+    }
+
+    #[test]
+    fn with_no_token_configured_the_upgrade_is_refused() {
+        // Closed, like the API: there is nothing a client could present.
+        for unset in ["", "   "] {
+            assert!(!LiveSocket::new(LiveFeed::new(), unset).authorize(&request()));
+        }
+        assert!(LiveSocket::new(LiveFeed::new(), TOKEN).authorize(&request()));
+    }
+
+    #[tokio::test]
+    async fn a_browser_is_greeted_and_then_hears_every_change() {
+        let feed = LiveFeed::new();
+        let handler = LiveSocket::new(feed.clone(), TOKEN);
+        let (socket, mut rx) = socket();
+
+        connect(&handler, &socket).await;
         assert_eq!(next(&mut rx).await["type"], "hello");
 
         feed.publish(|| LiveUpdate::HostForgotten {
@@ -209,12 +388,12 @@ mod tests {
     #[tokio::test]
     async fn one_change_reaches_every_open_screen() {
         let feed = LiveFeed::new();
-        let handler = LiveSocket::new(feed.clone());
+        let handler = LiveSocket::new(feed.clone(), TOKEN);
         let (first, mut first_rx) = socket();
         let (second, mut second_rx) = socket();
 
-        handler.on_connect(&first).await.unwrap();
-        handler.on_connect(&second).await.unwrap();
+        connect(&handler, &first).await;
+        connect(&handler, &second).await;
         assert_eq!(handler.connections(), 2);
         next(&mut first_rx).await;
         next(&mut second_rx).await;
@@ -228,9 +407,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_heartbeat_is_answered_and_anything_else_is_ignored() {
-        let handler = LiveSocket::new(LiveFeed::new());
+        let handler = LiveSocket::new(LiveFeed::new(), TOKEN);
         let (socket, mut rx) = socket();
-        handler.on_connect(&socket).await.unwrap();
+        connect(&handler, &socket).await;
         next(&mut rx).await;
 
         handler
@@ -253,10 +432,10 @@ mod tests {
         // The forwarder is stopped by `on_close`, not left to discover the
         // socket is gone on a send that, on a quiet network, never comes.
         let feed = LiveFeed::new();
-        let handler = LiveSocket::new(feed.clone());
+        let handler = LiveSocket::new(feed.clone(), TOKEN);
         let (socket, _rx) = socket();
 
-        handler.on_connect(&socket).await.unwrap();
+        connect(&handler, &socket).await;
         assert_eq!(feed.watchers(), 1);
 
         handler.on_close(&socket).await;
@@ -279,15 +458,15 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_browser_that_goes_silent_is_disconnected() {
-        let handler = LiveSocket::new(LiveFeed::new());
+        let handler = LiveSocket::new(LiveFeed::new(), TOKEN);
         let (socket, mut rx) = socket();
-        handler.on_connect(&socket).await.unwrap();
+        connect(&handler, &socket).await;
         next(&mut rx).await;
 
         // The silence is measured on the wall clock, so it is aged directly
         // rather than waited for.
-        if let Some(connection) = handler.lock().get(&socket.id()) {
-            connection.heard.store(
+        if let Some(Connection::Watching { heard, .. }) = handler.lock().get(&socket.id()) {
+            heard.store(
                 Utc::now().timestamp() - SILENCE.as_secs() as i64 - 1,
                 Ordering::Relaxed,
             );

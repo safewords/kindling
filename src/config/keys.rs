@@ -29,6 +29,10 @@ config_keys! {
     pub PXE_TFTP_PORT: u16 = "pxe.tftp.port";
     pub PXE_TFTP_MAX_BLOCK_SIZE: u16 = "pxe.tftp.max_block_size";
     pub PXE_TFTP_MAX_WINDOW_SIZE: u16 = "pxe.tftp.max_window_size";
+    /// The most TFTP transfers in progress at once, from every client.
+    pub PXE_TFTP_MAX_TRANSFERS: usize = "pxe.tftp.max_transfers";
+    /// The most TFTP transfers in progress at once from one address.
+    pub PXE_TFTP_MAX_TRANSFERS_PER_CLIENT: usize = "pxe.tftp.max_transfers_per_client";
 
     /// The read-only SMB share for Windows Setup. Off unless set; see
     /// `pxe::smb`.
@@ -41,8 +45,12 @@ config_keys! {
     /// `name=dir, …`, each directory relative to the boot root.
     pub PXE_SMB_SHARES: String = "pxe.smb.shares";
 
-    /// The token that guards everything which changes state. Unset means the
-    /// mutating endpoints refuse rather than run unguarded.
+    /// Whether `/boot.ipxe?mac=…` must come from an address that machine used
+    /// in the DHCP exchange this server saw. On unless turned off.
+    pub PXE_BOOT_VERIFY_SOURCE: bool = "pxe.boot.verify_source";
+
+    /// The token that guards the management API and the live feed. Unset
+    /// means they refuse rather than run unguarded.
     pub PXE_API_TOKEN: String = "pxe.api_token";
     /// How many boot events to keep. Older ones are pruned nightly.
     pub PXE_EVENT_RETENTION_DAYS: i64 = "pxe.event_retention_days";

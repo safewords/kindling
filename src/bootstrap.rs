@@ -126,7 +126,10 @@ pub async fn boot_with(mode: Mode, env: Env) -> Result<Arc<Application>> {
             database,
             live: live.clone(),
         })
-        .with_websockets(routes::ws::routes(live))
+        .with_websockets(routes::ws::routes(
+            live,
+            settings.get_or(config::keys::PXE_API_TOKEN, String::new()),
+        ))
         .with_schedule(routes::console::schedule)
         .with_middleware({
             let trace = telemetry.middleware();

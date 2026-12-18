@@ -85,14 +85,16 @@ impl ServiceProvider for PxeServiceProvider {
         ));
 
         app.instance_arc(Arc::clone(&loops));
-        app.instance_arc(Arc::new(BootService::new(
-            store,
-            ouis,
-            server_settings,
-            hosts,
-            events,
-            loops,
-        )));
+        // The check needs this server to have seen the machine's DHCP
+        // exchange. With the DHCP listener off it never will, and leaving the
+        // check on would hand every machine the default profile.
+        let verify_source = settings.get_or(PXE_BOOT_VERIFY_SOURCE, true)
+            && settings.get_or(PXE_DHCP_ENABLED, true);
+
+        app.instance_arc(Arc::new(
+            BootService::new(store, ouis, server_settings, hosts, events, loops)
+                .verifying_source(verify_source),
+        ));
 
         app.instance(crate::database::migrations::all());
         Ok(())
@@ -125,6 +127,15 @@ impl ServiceProvider for PxeServiceProvider {
             ))
         })?;
 
+        if settings.get_or(PXE_BOOT_VERIFY_SOURCE, true) && !settings.get_or(PXE_DHCP_ENABLED, true)
+        {
+            tracing::warn!(
+                "PXE_DHCP_ENABLED is off, so this server never sees which address a machine \
+                 was given and cannot check that a boot script request came from the machine \
+                 it names. Requests to /boot.ipxe are taken at their word."
+            );
+        }
+
         // Said once, at boot, where it can still be acted on. The endpoints
         // themselves fail closed, so this is a warning and not an error.
         if settings
@@ -133,8 +144,8 @@ impl ServiceProvider for PxeServiceProvider {
             .is_empty()
         {
             tracing::warn!(
-                "PXE_API_TOKEN is not set, so the endpoints that pin machines and reload the \
-                 policy are closed. Reading the inventory still works."
+                "PXE_API_TOKEN is not set, so the management API and the admin interface's \
+                 data are closed. Machines boot regardless."
             );
         }
 

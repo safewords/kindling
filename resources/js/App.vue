@@ -2,7 +2,7 @@
 import { RouterLink, RouterView, useRoute } from "vue-router";
 import { computed, ref } from "vue";
 import { session, setToken } from "./lib/api.js";
-import { live, useLive } from "./lib/live.js";
+import { live, restartLive, useLive } from "./lib/live.js";
 import { toasts, dismiss, notify } from "./lib/toast.js";
 
 const route = useRoute();
@@ -22,6 +22,9 @@ const active = (item) =>
 const saveToken = () => {
   setToken(tokenInput.value);
   tokenInput.value = "";
+  // The feed was closed to this tab and the pages' requests were refused;
+  // both are tried again with the token.
+  restartLive();
 };
 
 // A change to the policy or the configuration is announced here, once, on
@@ -122,9 +125,9 @@ const tone = computed(() => ({
       </div>
     </header>
 
-    <!-- Writing is guarded by a token, so if the server has refused one the
-         whole interface says so once, here, rather than each button failing
-         on its own. -->
+    <!-- Everything the interface shows or changes is guarded by a token, so
+         if the server has refused one the whole interface says so once, here,
+         rather than each screen failing on its own. -->
     <div
       v-if="session.needsToken"
       class="border-b border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100"
@@ -132,15 +135,15 @@ const tone = computed(() => ({
       <div class="mx-auto flex max-w-[1600px] flex-wrap items-center gap-3">
         <template v-if="session.tokenNotConfigured">
           <div class="flex-1">
-            <b>No API token is configured on this server</b>, so everything that changes
-            what a machine boots is closed. Set <code class="font-mono">token</code> under
+            <b>No API token is configured on this server</b>, so the management API —
+            and with it this interface — is closed. Machines still boot. Set <code class="font-mono">token</code> under
             <code class="font-mono">[api]</code> in <code class="font-mono">kindling.toml</code> (or
-            <code class="font-mono">PXE_API_TOKEN</code> in the environment) and restart. Reading is unaffected.
+            <code class="font-mono">PXE_API_TOKEN</code> in the environment) and restart.
           </div>
         </template>
         <template v-else>
           <div class="flex-1">
-            That write needs the server's API token.
+            This interface needs the server's API token.
           </div>
           <input
             v-model="tokenInput"

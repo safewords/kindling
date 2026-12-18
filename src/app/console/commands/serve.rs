@@ -152,6 +152,9 @@ impl Command for ServeCommand {
             .with_limits(Limits {
                 max_block_size: settings.get_or(PXE_TFTP_MAX_BLOCK_SIZE, 1468u16),
                 max_window_size: settings.get_or(PXE_TFTP_MAX_WINDOW_SIZE, 16u16),
+                max_transfers: settings.get_or(PXE_TFTP_MAX_TRANSFERS, 256usize),
+                max_transfers_per_client: settings
+                    .get_or(PXE_TFTP_MAX_TRANSFERS_PER_CLIENT, 16usize),
                 ..Limits::default()
             })
             // Always: stock iPXE asks for it before anything else, and a

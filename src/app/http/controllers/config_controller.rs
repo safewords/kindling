@@ -50,6 +50,9 @@ pub async fn show() -> Result<Response> {
             "tftp_port": settings.get_or(PXE_TFTP_PORT, 0u16),
             "loop_threshold": settings.get_or(PXE_LOOP_THRESHOLD, 0usize),
             "loop_window_secs": settings.get_or(PXE_LOOP_WINDOW_SECS, 0u64),
+            "boot_verify_source": resolve::<crate::app::services::BootService>()
+                .map(|service| service.verifies_source())
+                .unwrap_or(false),
             "api_token_set": !settings.get_or(PXE_API_TOKEN, String::new()).trim().is_empty(),
         },
         "note": "Configuration is read at startup. Saving here writes the file; the server \

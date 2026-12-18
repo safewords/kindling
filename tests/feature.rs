@@ -16,7 +16,7 @@ use pxe::app::repositories::{BootEventRepository, HostRepository};
 use pxe::app::services::{BootService, EditMeta, RuleStore};
 use pxe::pxe::mac::MacAddr;
 use pxe::pxe::rules::PolicyDocument;
-use pxe::{boot, Mode};
+use pxe::Mode;
 use rainier_framework::prelude::*;
 use rainier_framework::testing::TestApp;
 
@@ -264,14 +264,80 @@ async fn with_fixture(app: Arc<Application>) -> Arc<Application> {
 }
 
 impl Server {
+    /// A server with an API token, driven by a client that sends it — what an
+    /// operator's `curl` or the admin interface is.
+    ///
+    /// The source check on boot scripts is off here: these tests ask for
+    /// scripts without first having the DHCP conversation, because what they
+    /// are about is the policy. [`Server::checking_sources`] is the one that
+    /// has it on, as a deployment does.
     async fn boot() -> Self {
+        Self::with(&[("PXE_BOOT_VERIFY_SOURCE", "false")])
+            .await
+            .authenticated()
+    }
+
+    /// As deployed: a script request must come from the machine it names.
+    async fn checking_sources() -> Self {
+        Self::with(&[]).await.authenticated()
+    }
+
+    /// A server nobody set a token on.
+    async fn without_a_token() -> Self {
         let app = {
             let _booting = BOOTING.lock().unwrap_or_else(|e| e.into_inner());
-            boot(Mode::Testing).await.expect("the server should boot")
+            let mut env = pxe::environment(Mode::Testing);
+            env.set("PXE_BOOT_VERIFY_SOURCE", "false");
+            pxe::boot_with(Mode::Testing, env.isolated())
+                .await
+                .expect("the server should boot")
         };
         Self {
             app: TestApp::new(with_fixture(app).await).expect("a kernel"),
         }
+    }
+
+    /// The token has to be in the environment rather than set afterwards: the
+    /// guard resolves it once, when the middleware stack is built at boot.
+    /// That it *cannot* be changed later is the point of the design, not a
+    /// limitation of the test.
+    async fn with(settings: &[(&str, &str)]) -> Self {
+        let app = {
+            let _booting = BOOTING.lock().unwrap_or_else(|e| e.into_inner());
+            let mut env = pxe::environment(Mode::Testing);
+            env.set("PXE_API_TOKEN", TEST_TOKEN);
+            for (name, value) in settings {
+                env.set(*name, *value);
+            }
+            pxe::boot_with(Mode::Testing, env.isolated())
+                .await
+                .expect("the server should boot")
+        };
+        Self {
+            app: TestApp::new(with_fixture(app).await).expect("a kernel"),
+        }
+    }
+
+    fn authenticated(self) -> Self {
+        Self {
+            app: self.app.with_header("x-pxe-token", TEST_TOKEN),
+        }
+    }
+
+    /// A request with no token on it, whatever this server's client sends.
+    async fn anonymous(
+        &self,
+        method: rainier_framework::http::Method,
+        path: &str,
+    ) -> rainier_framework::testing::TestResponse {
+        self.app
+            .send(
+                rainier_framework::http::Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .build(),
+            )
+            .await
     }
 
     fn hosts(&self) -> Arc<HostRepository> {
@@ -299,16 +365,110 @@ fn mac(text: &str) -> MacAddr {
 }
 
 #[tokio::test]
-async fn the_health_endpoint_reports_the_policy_it_is_running() {
+async fn the_status_endpoint_reports_the_policy_it_is_running() {
     let server = Server::boot().await;
 
     server
         .app
-        .get("/api/health")
+        .get("/api/status")
         .await
         .assert_ok()
         .assert_json_path("status", "ok")
         .assert_json_path("inventory.status", "ok");
+}
+
+#[tokio::test]
+async fn the_health_probe_needs_no_token_and_says_only_that_the_server_is_up() {
+    let server = Server::boot().await;
+
+    let health = server
+        .anonymous(rainier_framework::http::Method::GET, "/api/health")
+        .await;
+    health.assert_ok();
+    assert_eq!(
+        health.json(),
+        serde_json::json!({ "status": "ok" }),
+        "nothing about the policy, the inventory or the build"
+    );
+}
+
+/// Every route that reads the inventory, the policy or the configuration.
+const READS: &[(&str, &str)] = &[
+    ("GET", "/api/status"),
+    ("GET", "/api/hosts"),
+    ("GET", "/api/hosts/18:66:da:11:22:33"),
+    ("GET", "/api/events"),
+    ("GET", "/api/facets"),
+    ("GET", "/api/rules"),
+    ("GET", "/api/profiles"),
+    ("GET", "/api/policy"),
+    ("GET", "/api/policy/schema"),
+    ("GET", "/api/policy/revisions"),
+    ("GET", "/api/policy/revisions/1"),
+    ("GET", "/api/policy/templates"),
+    ("GET", "/api/config"),
+    ("POST", "/api/policy/validate"),
+    ("POST", "/api/policy/preview"),
+    ("POST", "/api/policy/profiles/render"),
+    ("POST", "/api/config/validate"),
+    ("POST", "/api/rules/test"),
+];
+
+#[tokio::test]
+async fn nothing_in_the_api_can_be_read_without_the_token() {
+    // A profile is a whole boot script and the inventory is a map of the
+    // network. "It only reads" is not a reason for either to be open.
+    let server = Server::boot().await;
+
+    for (method, path) in READS {
+        let method: rainier_framework::http::Method = method.parse().unwrap();
+        server
+            .anonymous(method.clone(), path)
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+
+        // And a wrong token is no better than none.
+        server
+            .app
+            .send(
+                rainier_framework::http::Request::builder()
+                    .method(method)
+                    .uri(*path)
+                    .header("x-pxe-token", "not-the-token")
+                    .build(),
+            )
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+    }
+
+    // With it, the same reads answer.
+    server.app.get("/api/policy").await.assert_ok();
+    server.app.get("/api/profiles").await.assert_ok();
+    server.app.get("/api/events").await.assert_ok();
+}
+
+#[tokio::test]
+async fn a_machine_needs_no_token_to_boot() {
+    // The other half: what a machine fetches cannot be behind a token,
+    // because a machine has nothing to present.
+    let server = Server::boot().await;
+    let get = rainier_framework::http::Method::GET;
+
+    server
+        .anonymous(get.clone(), "/boot.ipxe")
+        .await
+        .assert_ok()
+        .assert_contains("#!ipxe");
+    server
+        .anonymous(get.clone(), &server.boot_url("18:66:da:10:20:30", ""))
+        .await
+        .assert_ok()
+        .assert_contains("#!ipxe");
+    server
+        .anonymous(get, "/profiles/local.ipxe")
+        .await
+        .assert_ok()
+        .assert_contains("#!ipxe");
 }
 
 #[tokio::test]
@@ -445,9 +605,9 @@ async fn a_profile_can_be_fetched_by_name_and_an_unknown_one_is_a_404() {
 }
 
 #[tokio::test]
-async fn writing_endpoints_are_closed_when_no_token_is_configured() {
+async fn the_api_is_closed_when_no_token_is_configured() {
     // Not open. This server decides what a fleet executes at power-on.
-    let server = Server::boot().await;
+    let server = Server::without_a_token().await;
     let address = "18:66:da:77:88:99";
     server
         .app
@@ -470,11 +630,18 @@ async fn writing_endpoints_are_closed_when_no_token_is_configured() {
         .await
         .assert_status(StatusCode::SERVICE_UNAVAILABLE);
 
-    // Reading is unaffected.
-    server.app.get("/api/hosts").await.assert_ok();
+    // Reading is closed with it: there is no token to have presented.
+    for (method, path) in READS {
+        server
+            .anonymous(method.parse().unwrap(), path)
+            .await
+            .assert_status(StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    // The machine itself still booted, above, and still can.
     server
         .app
-        .get(&format!("/api/hosts/{address}"))
+        .get(&server.boot_url(address, ""))
         .await
         .assert_ok();
 }
@@ -858,24 +1025,10 @@ async fn a_machine_is_still_new_when_the_stage_that_picks_an_image_is_reached() 
     );
 }
 
-/// A booted server whose writing endpoints have a token, for the editor tests.
-///
-/// The token has to be in the environment rather than set afterwards: the
-/// guard resolves it once, when the middleware stack is built at boot. That it
-/// *cannot* be changed later is the point of the design, not a limitation of
-/// the test.
+/// A booted server for the editor tests. Every server has a token now; the
+/// name says what the test is about to do with it.
 async fn editable() -> Server {
-    let app = {
-        let _booting = BOOTING.lock().unwrap_or_else(|e| e.into_inner());
-        let mut env = pxe::environment(Mode::Testing);
-        env.set("PXE_API_TOKEN", TEST_TOKEN);
-        pxe::boot_with(Mode::Testing, env.isolated())
-            .await
-            .expect("the server should boot")
-    };
-    Server {
-        app: TestApp::new(with_fixture(app).await).expect("a kernel"),
-    }
+    Server::boot().await
 }
 
 const TEST_TOKEN: &str = "test-token";
@@ -1410,9 +1563,9 @@ async fn editing_the_configuration_needs_the_token_and_refuses_a_setting_nobody_
     let server = editable().await;
 
     // Without the token: closed, like every other write.
-    server
-        .app
-        .request(rainier_framework::http::Method::PATCH, "/api/config")
+    rainier_framework::http::Request::builder()
+        .method(rainier_framework::http::Method::PATCH)
+        .uri("/api/config")
         .json(&serde_json::json!({ "changes": { "SERVER_PORT": "9090" } }))
         .build()
         .pipe(|request| server.app.send(request))
@@ -1578,4 +1731,162 @@ async fn an_operator_s_change_is_announced_and_the_token_never_is() {
             "the token leaked: {message}"
         );
     }
+}
+
+// --- who may ask for a machine's script -------------------------------------
+
+/// A script request from an address, as the HTTP server would hand it over.
+async fn script_from(
+    server: &Server,
+    address: &str,
+    source: Option<&str>,
+) -> rainier_framework::testing::TestResponse {
+    let mut request = rainier_framework::http::Request::builder()
+        .method(rainier_framework::http::Method::GET)
+        .uri(server.boot_url(address, ""))
+        .build();
+    if let Some(source) = source {
+        request = request.with_extension(rainier_framework::http::ClientIp(
+            source.parse().expect("an address"),
+        ));
+    }
+    server.app.send(request).await
+}
+
+/// The machine's half of a DHCP exchange, as the proxy reads it: it accepted
+/// `leased`.
+async fn dhcp_exchange(server: &Server, address: &str, leased: &str) {
+    let service = server.service();
+    let facts = pxe::pxe::facts::ClientFacts::new(
+        mac(address),
+        pxe::pxe::arch::ClientArch::X64_UEFI,
+        pxe::pxe::facts::Stage::Firmware,
+    )
+    .with_vendor_class(Some("PXEClient:Arch:00007".into()))
+    .with_user_class(Some("iPXE".into()))
+    .with_transaction(Some(7))
+    .with_dhcp_addresses(vec![leased.parse().expect("an address")])
+    .identified(service.ouis());
+
+    pxe::pxe::dhcp::proxy::BootPolicy::firmware_answer(&*service, facts).await;
+}
+
+#[tokio::test]
+async fn a_script_request_from_somewhere_else_gets_the_default_and_changes_nothing() {
+    // The machine in the query string is a claim. Believed from anywhere, it
+    // lets anything that reaches the port read a machine's script, spend its
+    // one-shot and rewrite its inventory row.
+    let server = Server::checking_sources().await;
+    let address = "18:66:da:5e:c0:01";
+
+    dhcp_exchange(&server, address, "10.0.0.50").await;
+    server
+        .hosts()
+        .pin(mac(address), Some("memtest"))
+        .await
+        .unwrap();
+    server
+        .hosts()
+        .set_once(mac(address), Some("shell"))
+        .await
+        .unwrap();
+    let before = server.hosts().by_mac(mac(address)).await.unwrap().unwrap();
+
+    for elsewhere in [Some("10.0.0.99"), Some("192.0.2.7"), None] {
+        let answer = script_from(&server, address, elsewhere).await;
+        answer.assert_ok().assert_contains("#!ipxe");
+        assert!(
+            answer.text().contains("kindling netboot"),
+            "the default profile — the menu — is what a stranger is shown: {}",
+            answer.text()
+        );
+        assert!(
+            !answer.text().contains("Dropping to a shell"),
+            "not the one-shot: {}",
+            answer.text()
+        );
+    }
+
+    let after = server.hosts().by_mac(mac(address)).await.unwrap().unwrap();
+    assert_eq!(
+        after.once_profile.as_deref(),
+        Some("shell"),
+        "the one-shot is still waiting for the machine it was set for"
+    );
+    assert_eq!(after.boot_count, before.boot_count, "nothing booted");
+    assert_eq!(after.last_ip, before.last_ip, "the row was not rewritten");
+    assert_eq!(after.last_profile, before.last_profile);
+    assert_eq!(after.tags.0, before.tags.0);
+
+    // And the machine itself, from the address it was given, gets its
+    // one-shot and spends it.
+    let own = script_from(&server, address, Some("10.0.0.50")).await;
+    own.assert_ok().assert_contains("Dropping to a shell");
+    let spent = server.hosts().by_mac(mac(address)).await.unwrap().unwrap();
+    assert_eq!(spent.once_profile, None);
+    assert_eq!(spent.boot_count, before.boot_count + 1);
+}
+
+#[tokio::test]
+async fn a_claimed_address_nobody_has_seen_creates_no_machine_and_runs_no_rule() {
+    let server = Server::checking_sources().await;
+    let address = "18:66:da:5e:c0:02";
+
+    // The fixture images any machine that has never booted here. Somebody
+    // typing a hardware address into a URL is not such a machine.
+    let answer = script_from(&server, address, Some("10.0.0.99")).await;
+    answer.assert_ok();
+    assert!(
+        !answer.text().contains("autoinstall"),
+        "no rule ran, so this is the menu and not the installer: {}",
+        answer.text()
+    );
+    assert!(
+        server.hosts().by_mac(mac(address)).await.unwrap().is_none(),
+        "and the inventory did not gain a row"
+    );
+
+    // It is in the boot log, so a real machine wrongly refused can be found.
+    let log = server.app.get("/api/events").await.json().to_string();
+    assert!(
+        log.contains("not an address this machine used during DHCP"),
+        "{log}"
+    );
+}
+
+#[tokio::test]
+async fn an_address_vouches_only_for_the_machine_seen_at_it() {
+    // Having an address on the network is not a licence to be any machine.
+    let server = Server::checking_sources().await;
+    let (victim, attacker) = ("18:66:da:5e:c0:03", "18:66:da:5e:c0:04");
+
+    dhcp_exchange(&server, victim, "10.0.0.50").await;
+    dhcp_exchange(&server, attacker, "10.0.0.66").await;
+    server
+        .hosts()
+        .pin(mac(victim), Some("memtest"))
+        .await
+        .unwrap();
+
+    let answer = script_from(&server, victim, Some("10.0.0.66")).await;
+    answer.assert_ok();
+    assert!(
+        !answer.text().contains("memtest.efi"),
+        "the pin is the victim's: {}",
+        answer.text()
+    );
+}
+
+#[tokio::test]
+async fn the_check_can_be_turned_off_for_a_network_it_cannot_work_on() {
+    let server = Server::with(&[("PXE_BOOT_VERIFY_SOURCE", "false")])
+        .await
+        .authenticated();
+    assert!(!server.service().verifies_source());
+    assert!(Server::checking_sources().await.service().verifies_source());
+
+    // And with the DHCP listener off there is nothing to check against, so it
+    // is off rather than refusing every machine.
+    let no_dhcp = Server::with(&[("PXE_DHCP_ENABLED", "false")]).await;
+    assert!(!no_dhcp.service().verifies_source());
 }

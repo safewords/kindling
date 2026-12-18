@@ -93,6 +93,7 @@ pub fn facts_from_packet(
     };
 
     let relay = (!packet.giaddr.is_unspecified()).then_some(packet.giaddr);
+    let dhcp_addresses = dhcp_addresses(packet, source);
 
     Some(
         ClientFacts::new(mac, arch, Stage::Firmware)
@@ -115,9 +116,57 @@ pub fn facts_from_packet(
             )
             .with_client_ip(client_ip)
             .with_relay_ip(relay)
+            .with_dhcp_addresses(dhcp_addresses)
             .with_transaction(Some(packet.xid))
             .identified(ouis),
     )
+}
+
+/// The addresses this packet ties to the hardware address in it.
+///
+/// A proxy never sees a lease: the address server's `ACK` goes to the client,
+/// not here. What it does see is the client's half of that conversation, and
+/// three places in it name the client's address:
+///
+/// - `ciaddr`, which a client fills in once it has an address — every boot
+///   server request to port 4011 carries it;
+/// - option 50 of a `REQUEST`, the address the client is accepting. That
+///   packet is broadcast (or relayed), so it reaches this server too;
+/// - the datagram's source, when the client sent it itself. A relayed packet's
+///   source is the relay, so it is only used when there is no `giaddr`.
+///
+/// All three are the client's own word. They are as trustworthy as the
+/// hardware address beside them, which is to say: forgeable by something on
+/// the same segment, and not by something that merely reaches the HTTP port.
+fn dhcp_addresses(packet: &DhcpPacket, source: SocketAddr) -> Vec<IpAddr> {
+    let usable = |address: Ipv4Addr| {
+        (!address.is_unspecified() && !address.is_broadcast() && !address.is_multicast())
+            .then_some(IpAddr::V4(address))
+    };
+
+    let mut addresses = Vec::new();
+    let mut add = |address: Option<IpAddr>| {
+        if let Some(address) = address {
+            if !addresses.contains(&address) {
+                addresses.push(address);
+            }
+        }
+    };
+
+    add(usable(packet.ciaddr));
+    if packet.giaddr.is_unspecified() {
+        if let IpAddr::V4(v4) = source.ip() {
+            add(usable(v4));
+        }
+    }
+    if packet.message_type() == Some(MessageType::Request) {
+        add(packet
+            .option(code::REQUESTED_IP)
+            .filter(|value| value.len() == 4)
+            .and_then(|value| usable(Ipv4Addr::new(value[0], value[1], value[2], value[3]))));
+    }
+
+    addresses
 }
 
 /// RFC 3004 wraps each user class in a length byte; iPXE and others just send
@@ -893,6 +942,48 @@ mod tests {
             reply.destination,
             "10.0.0.50:68".parse::<SocketAddr>().unwrap()
         );
+    }
+
+    #[test]
+    fn the_addresses_a_packet_names_for_its_machine_are_collected() {
+        let ouis = OuiDatabase::new();
+        let nowhere: SocketAddr = "0.0.0.0:68".parse().unwrap();
+        let ip = |text: &str| -> IpAddr { text.parse().unwrap() };
+
+        // A DISCOVER: the machine has no address, and says so.
+        let discover = request(MessageType::Discover, Some("PXEClient"));
+        let facts = facts_from_packet(&discover, nowhere, &ouis).unwrap();
+        assert!(
+            facts.dhcp_addresses.is_empty(),
+            "{:?}",
+            facts.dhcp_addresses
+        );
+
+        // The REQUEST that accepts an offer names the address in option 50.
+        let mut accepting = request(MessageType::Request, Some("PXEClient"));
+        accepting.set_option(code::REQUESTED_IP, vec![10, 0, 0, 50]);
+        let facts = facts_from_packet(&accepting, nowhere, &ouis).unwrap();
+        assert_eq!(facts.dhcp_addresses, vec![ip("10.0.0.50")]);
+
+        // Option 50 in a DISCOVER is a hint about last time, not an address.
+        let mut hinting = request(MessageType::Discover, Some("PXEClient"));
+        hinting.set_option(code::REQUESTED_IP, vec![10, 0, 0, 50]);
+        let facts = facts_from_packet(&hinting, nowhere, &ouis).unwrap();
+        assert!(facts.dhcp_addresses.is_empty());
+
+        // A boot server request: `ciaddr`, sent from that address.
+        let mut asking = request(MessageType::Request, Some("PXEClient"));
+        asking.ciaddr = "10.0.0.50".parse().unwrap();
+        let facts = facts_from_packet(&asking, "10.0.0.50:68".parse().unwrap(), &ouis).unwrap();
+        assert_eq!(facts.dhcp_addresses, vec![ip("10.0.0.50")]);
+
+        // Relayed: the datagram's source is the relay, which is not the
+        // machine and must not be taken for it.
+        let mut relayed = request(MessageType::Request, Some("PXEClient"));
+        relayed.giaddr = "10.20.0.1".parse().unwrap();
+        relayed.set_option(code::REQUESTED_IP, vec![10, 20, 0, 77]);
+        let facts = facts_from_packet(&relayed, "10.20.0.1:67".parse().unwrap(), &ouis).unwrap();
+        assert_eq!(facts.dhcp_addresses, vec![ip("10.20.0.77")]);
     }
 
     #[test]

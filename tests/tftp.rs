@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pxe::pxe::tftp::packet::{self, Packet};
-use pxe::pxe::tftp::server::{NoEvents, TftpServer};
+use pxe::pxe::tftp::server::{Limits, NoEvents, TftpServer};
 use tokio::net::UdpSocket;
 
 /// A server on an ephemeral port, serving a directory this test owns.
@@ -392,5 +392,84 @@ async fn autoexec_is_answered_from_memory_whatever_the_root_holds() {
     assert_eq!(
         agreed.get("tsize").map(String::as_str),
         Some(script.len().to_string().as_str())
+    );
+}
+
+/// How many of `requests` the server started a transfer for.
+///
+/// Each request is from its own socket and is never acknowledged, so a
+/// transfer the server did start stays in progress for the whole test.
+async fn started(served: &Served, requests: usize) -> usize {
+    let mut started = 0;
+    for _ in 0..requests {
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        client
+            .send_to(&read_request("held.bin", &[("tsize", "0")]), served.address)
+            .await
+            .unwrap();
+
+        let mut buffer = vec![0u8; 1024];
+        let answer =
+            tokio::time::timeout(Duration::from_millis(500), client.recv_from(&mut buffer)).await;
+        if let Ok(Ok((length, _))) = answer {
+            assert!(
+                matches!(packet::decode(&buffer[..length]), Ok(Packet::Oack { .. })),
+                "a transfer that starts, starts with the options"
+            );
+            started += 1;
+        }
+    }
+    started
+}
+
+#[tokio::test]
+async fn one_address_cannot_hold_more_transfers_open_than_its_share() {
+    // TFTP commits a socket, a buffer and an open file to a request before
+    // the client has proved anything. Unbounded, a stream of read requests is
+    // a stream of those.
+    let served = Served::start_with("per-client", |server| {
+        server.with_limits(Limits {
+            max_transfers_per_client: 2,
+            ..Limits::default()
+        })
+    })
+    .await;
+    served.write("held.bin", &payload(4096));
+
+    assert_eq!(
+        started(&served, 5).await,
+        2,
+        "the third request and after are dropped until a transfer ends"
+    );
+}
+
+#[tokio::test]
+async fn the_server_as_a_whole_has_a_ceiling_on_transfers_in_progress() {
+    let served = Served::start_with("global", |server| {
+        server.with_limits(Limits {
+            max_transfers: 3,
+            max_transfers_per_client: 100,
+            ..Limits::default()
+        })
+    })
+    .await;
+    served.write("held.bin", &payload(4096));
+
+    assert_eq!(started(&served, 6).await, 3);
+}
+
+#[tokio::test]
+async fn a_client_cannot_negotiate_a_timeout_that_parks_a_transfer_for_minutes() {
+    let served = Served::start("timeout").await;
+    served.write("held.bin", &payload(16));
+
+    let (_, options) = served
+        .fetch("held.bin", &[("timeout", "255")])
+        .await
+        .expect("served");
+    assert_eq!(
+        options.get("timeout").map(String::as_str),
+        Some("10"),
+        "granted at the clamped value, which is what is then obeyed"
     );
 }

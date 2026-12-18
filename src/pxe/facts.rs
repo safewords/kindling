@@ -103,6 +103,15 @@ pub struct ClientFacts {
     pub client_ip: Option<IpAddr>,
     /// `giaddr`: the relay that forwarded this, if the client is off-segment.
     pub relay_ip: Option<Ipv4Addr>,
+    /// The addresses a DHCP packet ties to this hardware address: `ciaddr`,
+    /// the address asked for in a `REQUEST` (option 50), and the datagram's
+    /// own source when no relay forwarded it.
+    ///
+    /// Not something a rule matches on. It is what the script stage is checked
+    /// against: a request for this machine's boot script has to come from one
+    /// of these. Empty for anything that did not arrive as a DHCP packet.
+    #[serde(default)]
+    pub dhcp_addresses: Vec<IpAddr>,
     /// The DHCP transaction id, when this came from a packet.
     ///
     /// Not a fact about the machine — a fact about the *conversation*, and the
@@ -150,6 +159,7 @@ impl ClientFacts {
             uuid: None,
             client_ip: None,
             relay_ip: None,
+            dhcp_addresses: Vec::new(),
             transaction: None,
             manufacturer: None,
             product: None,
@@ -295,6 +305,12 @@ impl ClientFacts {
     #[must_use]
     pub fn with_relay_ip(mut self, value: Option<Ipv4Addr>) -> Self {
         self.relay_ip = value;
+        self
+    }
+
+    #[must_use]
+    pub fn with_dhcp_addresses(mut self, value: Vec<IpAddr>) -> Self {
+        self.dhcp_addresses = value;
         self
     }
 

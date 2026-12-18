@@ -103,6 +103,26 @@ pub fn configure(config: &Config, env: &Env) -> Result<()> {
         env.int("PXE_TFTP_MAX_WINDOW_SIZE", 16).clamp(1, 64) as u16,
     )?;
 
+    // Ceilings on what unauthenticated datagrams can make this server hold
+    // open. A rack is hundreds of machines fetching one file each, a moment
+    // apart; the defaults leave room for that several times over.
+    config.set(
+        PXE_TFTP_MAX_TRANSFERS,
+        env.int("PXE_TFTP_MAX_TRANSFERS", 256).clamp(1, 65535) as usize,
+    )?;
+    config.set(
+        PXE_TFTP_MAX_TRANSFERS_PER_CLIENT,
+        env.int("PXE_TFTP_MAX_TRANSFERS_PER_CLIENT", 16)
+            .clamp(1, 65535) as usize,
+    )?;
+
+    // On by default: a boot script is only handed to the address the machine
+    // it is for was seen at. See `AddressBook`.
+    config.set(
+        PXE_BOOT_VERIFY_SOURCE,
+        env.bool("PXE_BOOT_VERIFY_SOURCE", true),
+    )?;
+
     config.set(PXE_SMB_ENABLED, env.bool("PXE_SMB_ENABLED", false))?;
     config.set(PXE_SMB_BIND, env.string("PXE_SMB_BIND", "0.0.0.0"))?;
     config.set(
@@ -298,6 +318,22 @@ mod tests {
         assert_eq!(config.get(PXE_SMB_ENABLED), Some(false));
         assert_eq!(config.get(PXE_SMB_PORT), Some(445));
         assert_eq!(config.get(PXE_SMB_PASSWORD).as_deref(), Some(""));
+    }
+
+    #[test]
+    fn the_source_check_is_on_and_tftp_is_bounded_unless_somebody_says_otherwise() {
+        let config = configured("").unwrap();
+        assert_eq!(config.get(PXE_BOOT_VERIFY_SOURCE), Some(true));
+        assert_eq!(config.get(PXE_TFTP_MAX_TRANSFERS), Some(256));
+        assert_eq!(config.get(PXE_TFTP_MAX_TRANSFERS_PER_CLIENT), Some(16));
+
+        let config = configured("PXE_BOOT_VERIFY_SOURCE=false\nPXE_TFTP_MAX_TRANSFERS=0").unwrap();
+        assert_eq!(config.get(PXE_BOOT_VERIFY_SOURCE), Some(false));
+        assert_eq!(
+            config.get(PXE_TFTP_MAX_TRANSFERS),
+            Some(1),
+            "zero would be a server that serves nothing"
+        );
     }
 
     #[test]

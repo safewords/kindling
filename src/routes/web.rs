@@ -45,9 +45,14 @@ pub fn routes(router: &mut Router) {
         .get("/build/{path*}", asset_controller::build)
         .name("assets");
 
-    router.group(GroupAttributes::new().middleware(kernel::api()), |router| {
-        for (path, name) in SCREENS {
-            router.get(*path, dashboard_controller::shell).name(*name);
-        }
-    });
+    // The shell is a document and a bundle with no data in it; everything it
+    // shows is fetched from the API with the token the person types into it.
+    router.group(
+        GroupAttributes::new().middleware(kernel::open()),
+        |router| {
+            for (path, name) in SCREENS {
+                router.get(*path, dashboard_controller::shell).name(*name);
+            }
+        },
+    );
 }

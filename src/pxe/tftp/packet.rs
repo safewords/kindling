@@ -233,7 +233,13 @@ pub fn normalise_filename(filename: &str) -> String {
     // Some routers (UniFi's "Network Boot") only accept a full `tftp://host/path`
     // as the boot file, and firmware then asks for that whole string by name.
     // The host is necessarily this server, so what matters is the path.
-    if name.len() > 7 && name[..7].eq_ignore_ascii_case("tftp://") {
+    //
+    // `get`, not an index: a name is whatever bytes a client sent, and one with
+    // a multi-byte character across the seventh byte would panic on a slice.
+    if name
+        .get(..7)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("tftp://"))
+    {
         name = name[7..]
             .split_once('/')
             .map(|(_, path)| path.to_string())
@@ -260,6 +266,24 @@ mod tests {
             out.push(0);
         }
         out
+    }
+
+    #[test]
+    fn a_name_with_a_wide_character_where_the_scheme_would_end_is_just_a_name() {
+        // Byte 7 falls inside the three-byte character; slicing there used to
+        // panic the task that was serving the request.
+        let name = "abcdef\u{20ac}/loader.efi";
+        assert!(!name.is_char_boundary(7));
+        assert_eq!(normalise_filename(name), name);
+
+        // And through the decoder, which is how such a name arrives.
+        let Packet::Read(request) = decode(&rrq(name, "octet", &[])).unwrap() else {
+            panic!("a read request")
+        };
+        assert_eq!(normalise_filename(&request.filename), name);
+
+        // The scheme itself is still taken off.
+        assert_eq!(normalise_filename("TFTP://10.0.0.2/ipxe.efi"), "ipxe.efi");
     }
 
     #[test]
