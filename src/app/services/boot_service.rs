@@ -19,12 +19,14 @@ use rainier_framework::prelude::*;
 
 use crate::app::models::{BootEvent, EventKind, Host};
 use crate::app::repositories::{BootEventRepository, HostRepository};
-use crate::app::services::{LoopBreaker, LoopState, RuleStore};
+use crate::app::services::{AddressBook, LoopBreaker, LoopState, RuleStore};
 use crate::pxe::dhcp::proxy::BootPolicy;
 use crate::pxe::facts::ClientFacts;
 use crate::pxe::mac::MacAddr;
 use crate::pxe::oui::OuiDatabase;
-use crate::pxe::policy::{self, AnswerKind, Decision, FirmwareAnswer, Overrides, ServerSettings};
+use crate::pxe::policy::{
+    self, AnswerKind, Decision, DecisionSource, FirmwareAnswer, Overrides, ServerSettings,
+};
 use crate::pxe::profile::RenderError;
 use crate::pxe::tftp::server::{ReadOutcome, TftpEvents};
 
@@ -35,6 +37,10 @@ pub struct BootService {
     hosts: Arc<HostRepository>,
     events: Arc<BootEventRepository>,
     loops: Arc<LoopBreaker>,
+    /// Where each machine was seen during DHCP. See [`AddressBook`].
+    addresses: AddressBook,
+    /// Whether a script request is checked against it.
+    verify_source: bool,
 }
 
 impl BootService {
@@ -53,7 +59,25 @@ impl BootService {
             hosts,
             events,
             loops,
+            addresses: AddressBook::default(),
+            verify_source: true,
         }
+    }
+
+    /// Whether `/boot.ipxe?mac=…` is only honoured from an address that
+    /// machine used during DHCP. On unless turned off here.
+    ///
+    /// Off is for a network where the check cannot work: this server's DHCP
+    /// listener is disabled, or machines reach the HTTP port through something
+    /// that rewrites their address.
+    #[must_use = "this returns a configured service rather than configuring in place"]
+    pub fn verifying_source(mut self, verify: bool) -> Self {
+        self.verify_source = verify;
+        self
+    }
+
+    pub fn verifies_source(&self) -> bool {
+        self.verify_source
     }
 
     pub fn loops(&self) -> &Arc<LoopBreaker> {
@@ -151,6 +175,13 @@ impl BootService {
     /// this is where the boot counter moves and a one-shot is spent — not at
     /// the DHCP stage, which happens whether or not anything gets that far.
     pub async fn script(&self, facts: ClientFacts) -> Result<String> {
+        // Before anything is looked up or written. The hardware address in
+        // these facts is a query parameter; until the request's own address
+        // says it came from that machine, it is a claim.
+        if self.verify_source && !self.came_from_the_machine(&facts) {
+            return self.unverified_script(facts).await;
+        }
+
         let (facts, decision) = self.decide(facts).await;
         let rules = self.rules.current();
 
@@ -205,6 +236,76 @@ impl BootService {
             reason = decision.reason,
             "served an iPXE script"
         );
+
+        Ok(script)
+    }
+
+    fn came_from_the_machine(&self, facts: &ClientFacts) -> bool {
+        facts.client_ip.is_some_and(|address| {
+            self.addresses
+                .vouches_for(facts.mac, address, std::time::Instant::now())
+        })
+    }
+
+    /// What a script request gets when it did not come from the machine it
+    /// names: the default profile, as a machine nobody knows would see it.
+    ///
+    /// The inventory is neither read nor written — no pin or one-shot is
+    /// followed or spent, no rule runs, so no tag is applied and no rule's
+    /// variables reach the script, and the boot counter does not move. A
+    /// machine wrongly refused (see the README for when) boots the default
+    /// and loses nothing; whoever was guessing addresses learns what any new
+    /// machine is shown.
+    async fn unverified_script(&self, facts: ClientFacts) -> Result<String> {
+        let rules = self.rules.current();
+        let source = facts
+            .client_ip
+            .map(|ip| ip.to_string())
+            .unwrap_or_else(|| "an unknown address".to_string());
+
+        let profile = rules
+            .settings()
+            .default_profile
+            .clone()
+            .filter(|name| rules.profile(name).is_some());
+        let reason = format!(
+            "the request came from {source}, which is not an address this machine used during DHCP"
+        );
+        let decision = Decision {
+            source: match profile {
+                Some(_) => DecisionSource::Default,
+                None => DecisionSource::None,
+            },
+            profile,
+            tags: Vec::new(),
+            evaluation: Default::default(),
+            reason: reason.clone(),
+            consumes_once: false,
+        };
+
+        // Rendered for the bare claim: the address and architecture asked
+        // about, and nothing the inventory knows.
+        let bare = ClientFacts::new(facts.mac, facts.arch, facts.stage)
+            .with_client_ip(facts.client_ip)
+            .with_platform(facts.platform.clone());
+        let script =
+            policy::ipxe_script(&decision, &bare, &rules, &self.settings).map_err(render_error)?;
+
+        tracing::warn!(
+            mac = %facts.mac,
+            source,
+            profile = decision.profile.as_deref().unwrap_or("none"),
+            "a boot script was asked for from an address this machine did not use during DHCP; \
+             served the default and changed nothing. If this is a real machine, see \
+             PXE_BOOT_VERIFY_SOURCE."
+        );
+        self.record(BootEvent::plain(
+            facts.mac.to_string(),
+            EventKind::Refused,
+            format!("served the default profile and changed nothing: {reason}"),
+            facts.client_ip.map(|ip| ip.to_string()),
+        ))
+        .await;
 
         Ok(script)
     }
@@ -290,6 +391,12 @@ fn render_error(e: RenderError) -> Error {
 #[async_trait]
 impl BootPolicy for BootService {
     async fn firmware_answer(&self, facts: ClientFacts) -> Option<FirmwareAnswer> {
+        // Remembered for the script stage, which is checked against it.
+        let now = std::time::Instant::now();
+        for address in &facts.dhcp_addresses {
+            self.addresses.saw(facts.mac, *address, now);
+        }
+
         let (facts, decision) = self.decide(facts).await;
         let rules = self.rules.current();
 

@@ -45,6 +45,10 @@
 #max_block_size = 1468
 # RFC 7440 windowing.
 #max_window_size = 16
+# The most transfers in progress at once, in all and from one address. TFTP
+# has no handshake, so these are what bound a flood of forged requests.
+#max_transfers = 256
+#max_transfers_per_client = 16
 
 [smb]
 # A read-only SMB share for Windows Setup booted over the network: wimboot
@@ -59,6 +63,15 @@
 # name=dir, comma-separated, each directory under [tftp] root.
 #shares = "win11=images/windows11/media"
 
+[boot]
+# A request for a machine's boot script (/boot.ipxe?mac=…) is only honoured
+# from an address that machine used in the DHCP exchange this server saw.
+# Anything else gets the default profile, and nothing about the machine is read
+# or changed. Turn it off if machines reach the HTTP port through NAT or a
+# proxy that hides their address, or get addresses without DHCP. Off by itself
+# when [dhcp] enabled is false.
+#verify_source = true
+
 [loop_detection]
 # The backstop for iPXE that announces itself neither by option 77 nor 175.
 # Counted in whole DHCP transactions; below 2 turns it off.
@@ -66,8 +79,8 @@
 #window_secs = 90
 
 [api]
-# Guards everything that changes what a machine boots. Unset means those
-# endpoints are CLOSED. `openssl rand -hex 32`. Or set PXE_API_TOKEN.
+# Guards the management API (reads too) and the live feed. Unset means they
+# are CLOSED; machines boot regardless. `openssl rand -hex 32`. Or set PXE_API_TOKEN.
 #token = ""
 
 [database]

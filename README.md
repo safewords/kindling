@@ -208,6 +208,44 @@ second `/boot.ipxe` request is why rules can match on a product name or an
 asset tag: no DHCP packet carries those, but iPXE has read the SMBIOS tables by
 then.
 
+### Who may ask for a machine's script
+
+`/boot.ipxe?mac=…` names its machine in the query string, and the boot port
+has no login — it cannot, firmware has nothing to log in with. So before that
+request is believed, its source address is checked against the DHCP exchange
+this server saw for that hardware address moments earlier.
+
+kindling is a proxy and never sees a lease, so what it goes by is the
+machine's own half of the conversation: the address in a `REQUEST`'s option
+50, `ciaddr` (every request to port 4011 carries it), and the datagram's
+source address when no relay forwarded it. A relayed packet's source and
+`giaddr` are the relay's, so neither is used as the machine's address. Each is
+remembered for an hour, in memory.
+
+A request from one of those addresses is served as it always was. A request
+from anywhere else gets **the default profile and nothing more**: the
+inventory is neither read nor written, no pin or one-shot is followed or
+spent, no rule runs, the boot counter does not move, and the boot log gets one
+line saying so.
+
+This is `verify_source` under `[boot]` (`PXE_BOOT_VERIFY_SOURCE`), and it is
+**on by default**. Turn it off when it cannot work:
+
+- machines reach the HTTP port through NAT or a reverse proxy that hides
+  their address;
+- machines are given addresses without DHCP, or by an exchange this server
+  cannot see (a relay that is not pointed at it);
+- `[dhcp] enabled = false` — then it is off by itself, with a warning at
+  start, because the server would otherwise recognise nobody.
+
+Two limits worth stating. A restart forgets what was seen, so a machine caught
+between its DHCP exchange and its script boots the default once. And the
+check is on the machine's word, not a lease: something on the same segment
+that forges DHCP packets can vouch for itself. It stops anything that merely
+*reaches* the port from acting as your machines; it does not turn a boot
+network into a trusted one — see [what the boot network can
+read](#what-the-boot-network-can-read).
+
 ### Not looping
 
 Handing iPXE back to iPXE is the classic PXE failure, and it is silent: every
@@ -323,9 +361,10 @@ anything `curl` cannot.
 **Every screen is live.** Boot events, new machines, boot counts, pins, tags
 and policy reloads are pushed over a WebSocket at `/ws/live` on the HTTP port
 — no second port — the moment they are written, so a rack coming up can be
-watched as it happens. Like the rest of the read API it needs no token, and
-it carries nothing the read API would not show. The dot in the header says
-whether the feed is connected. While it is not, the screens go back to
+watched as it happens. Like the API it mirrors it needs the token, which the
+browser presents as the first message on the socket (`auth <token>`) — never
+in the address. The interface asks for the token once and keeps it in the
+browser. The dot in the header says whether the feed is connected. While it is not, the screens go back to
 fetching every ten seconds.
 
 **Machines** is the device pane: search across address, hostname, vendor,
@@ -512,13 +551,17 @@ boot.
 
 ## The API
 
-Reads are open. Everything that changes what a machine will boot needs
-`PXE_API_TOKEN`, and **when no token is configured those endpoints are closed,
-not open** — this server decides what a fleet executes at power-on, and the
-convenient default is a remote-code-execution primitive on a boot VLAN.
+Everything under `/api` except `/api/health` needs `PXE_API_TOKEN` — reads as
+well as writes — sent as `Authorization: Bearer …` or an `x-pxe-token` header.
+**When no token is configured the API is closed, not open** — this server
+decides what a fleet executes at power-on, and the convenient default is a
+remote-code-execution primitive on a boot VLAN. Reads are guarded too because
+a profile is a whole boot script and the inventory is a map of the network.
 
 ```
-GET    /api/health                  what is running, and at which policy revision
+GET    /api/health                  that the process is up; nothing else  (no token)
+
+GET    /api/status                  what is running, and at which policy revision
 GET    /api/hosts                   ?search= ?tag= ?page=
 GET    /api/hosts/{mac}             the machine and its history
 GET    /api/events                  the boot log
@@ -531,31 +574,55 @@ POST   /api/policy/preview          which known machines would it change? (write
 POST   /api/policy/profiles/render  the iPXE an unsaved profile produces
 GET    /api/policy/revisions[/{id}] the history
 GET    /api/policy/templates        the wizard's saved starting points
+GET    /api/config                  the service settings
 
-POST   /api/policy/rules            add a rule                            ← token
-PUT    /api/policy/rules/{name}     replace (and maybe rename) a rule     ← token
-PATCH  /api/policy/rules/{name}     change some fields; null clears       ← token
-DELETE /api/policy/rules/{name}                                           ← token
-POST   /api/policy/rules/{name}/enabled   {"enabled": false}              ← token
-POST   /api/policy/rules/reorder    {"order": [names…]}                   ← token
-PUT    /api/policy/profiles/{name}  a profile, optional "rename_to"       ← token
-DELETE /api/policy/profiles/{name}  refused while anything points at it   ← token
-PUT    /api/policy/settings         default profile, timezone offset      ← token
-PUT    /api/policy/bootloaders/{arch}  {"file": …} or null                ← token
-POST   /api/policy/revisions/{id}/restore                                 ← token
-POST   /api/policy/templates   DELETE /api/policy/templates/{id}          ← token
-POST   /api/rules/reload            re-read the stored policy             ← token
+POST   /api/policy/rules            add a rule
+PUT    /api/policy/rules/{name}     replace (and maybe rename) a rule
+PATCH  /api/policy/rules/{name}     change some fields; null clears
+DELETE /api/policy/rules/{name}
+POST   /api/policy/rules/{name}/enabled   {"enabled": false}
+POST   /api/policy/rules/reorder    {"order": [names…]}
+PUT    /api/policy/profiles/{name}  a profile, optional "rename_to"
+DELETE /api/policy/profiles/{name}  refused while anything points at it
+PUT    /api/policy/settings         default profile, timezone offset
+PUT    /api/policy/bootloaders/{arch}  {"file": …} or null
+POST   /api/policy/revisions/{id}/restore
+POST   /api/policy/templates   DELETE /api/policy/templates/{id}
+POST   /api/rules/reload            re-read the stored policy
 
-POST   /api/hosts/{mac}/pin         {"profile": "…"}          ← token
-DELETE /api/hosts/{mac}/pin                                   ← token
-POST   /api/hosts/{mac}/once        {"profile": "…"}          ← token
-DELETE /api/hosts/{mac}/once                                  ← token
-POST   /api/hosts/{mac}/tags        {"add": […], "remove": […]}  ← token
-DELETE /api/hosts/{mac}             forget it entirely        ← token
+POST   /api/hosts/{mac}/pin         {"profile": "…"}
+DELETE /api/hosts/{mac}/pin
+POST   /api/hosts/{mac}/once        {"profile": "…"}
+DELETE /api/hosts/{mac}/once
+POST   /api/hosts/{mac}/tags        {"add": […], "remove": […]}
+DELETE /api/hosts/{mac}             forget it entirely
+
+WS     /ws/live                     the live feed; first message `auth <token>`
 ```
 
 A change that would not load changes nothing and reports every problem at
 once, so a mistake saved mid-rollout cannot leave a rack with no policy.
+
+### What the boot network can read
+
+The token guards the API. It cannot guard what a machine has to fetch in order
+to boot, because a machine has nothing to present. These are served to
+anything that can reach the HTTP and TFTP ports, with no token:
+
+```
+GET  /boot.ipxe                 the script for a machine (see "Who may ask for a machine's script")
+GET  /profiles/{name}[.ipxe]    any profile, rendered, by name — where a menu entry lands
+GET  /boot/{path}               every file under the boot root, over HTTP
+TFTP                            every file under the boot root
+```
+
+So: **anything written into a profile, and any file under the boot root, is
+readable by the boot network.** A kernel command line, an install URL, a
+password in a preseed or an answer file, the SMB share's password in the
+script that maps it — treat all of it as known to every device that can reach
+these ports. Keep real secrets out of profiles and out of the boot root; have
+the installed system fetch them afterwards, over something that authenticates
+it. And keep the boot network to the machines that boot from it.
 
 ## Decisions worth knowing about
 
@@ -600,8 +667,11 @@ once, so a mistake saved mid-rollout cannot leave a rack with no policy.
   actually live.
 - **There is no rate limiter.** A per-process counter states a limit multiplied
   by however many replicas are running, which is a number nobody can act on.
-  The token guards the write surface; a deployment that needs a real limit
-  wants one in the proxy in front.
+  The token guards the API; a deployment that needs a real limit wants one
+  in the proxy in front. TFTP is the exception, because it has no proxy to
+  sit behind: transfers in progress are capped in total and per client
+  address (`[tftp] max_transfers`, `max_transfers_per_client`), and a client
+  cannot negotiate a retransmission timeout above ten seconds.
 
 ## Layout
 

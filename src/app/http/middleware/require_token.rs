@@ -1,10 +1,11 @@
-//! The guard on everything that changes what a machine will boot.
+//! The guard on the management API.
 //!
 //! This server decides what code a fleet executes at power-on. An unguarded
 //! endpoint that can pin a machine to a profile is therefore an unguarded
-//! endpoint that can make a rack run an arbitrary image, so the mutating half
-//! of the API sits behind a token — and when no token is configured it
-//! **refuses** rather than running open.
+//! endpoint that can make a rack run an arbitrary image — and an unguarded
+//! endpoint that *reads* a profile hands out whatever an operator wrote into a
+//! boot script. So the whole API sits behind a token, and when no token is
+//! configured it **refuses** rather than running open.
 //!
 //! That refusal is the whole point. The alternative default, "no token means
 //! no check", is the one that reads as convenient on a laptop and is a
@@ -52,8 +53,8 @@ impl Middleware for RequireToken {
         let Some(expected) = &self.token else {
             return refuse(
                 StatusCode::SERVICE_UNAVAILABLE,
-                "This endpoint changes what machines boot and no PXE_API_TOKEN is configured, so \
-                 it is closed. Set PXE_API_TOKEN and restart.",
+                "The management API is closed because no PXE_API_TOKEN is configured. Set \
+                 PXE_API_TOKEN and restart.",
             );
         };
 
@@ -88,7 +89,7 @@ fn refuse(status: StatusCode, message: &str) -> Response {
 /// takes is a measurement of how many leading bytes were right — which is
 /// enough to recover a token one byte at a time over enough requests. The
 /// length check leaks only the length, which is not a secret.
-fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     if left.len() != right.len() {
         return false;
     }

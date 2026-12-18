@@ -172,6 +172,26 @@ pub const CATALOGUE: &[Spec] = &[
         "69",
         "Firmware has this number built in; changing it is for testing.",
     ),
+    spec(
+        "PXE_TFTP_MAX_TRANSFERS",
+        "Listeners",
+        "TFTP transfers at once",
+        Kind::Integer,
+        "256",
+        "The most TFTP transfers in progress at one time. TFTP commits a socket and an open file \
+         to a request before the client has proved anything, so this is the ceiling on what a \
+         stream of forged requests can hold open. A request over it is dropped and retried by \
+         the client.",
+    ),
+    spec(
+        "PXE_TFTP_MAX_TRANSFERS_PER_CLIENT",
+        "Listeners",
+        "TFTP transfers at once, per address",
+        Kind::Integer,
+        "16",
+        "The same ceiling for one client address. A machine fetches one file at a time; raise \
+         it only if many machines reach this server from behind one address.",
+    ),
     // --- the Windows install share ------------------------------------------
     spec(
         "PXE_SMB_ENABLED",
@@ -261,17 +281,29 @@ pub const CATALOGUE: &[Spec] = &[
         "How long those transactions have to fall inside. A loop iteration is a DHCP round, a \
          fetch and an iPXE start — five to ten seconds — so ninety comfortably holds four.",
     ),
+    spec(
+        "PXE_BOOT_VERIFY_SOURCE",
+        "Boot script requests",
+        "Check where a script request came from",
+        Kind::Boolean,
+        "true",
+        "A request for a machine's boot script is only honoured from an address that machine \
+         used in the DHCP exchange this server saw. From anywhere else it gets the default \
+         profile and nothing about the machine is read or changed. Turn it off if machines \
+         reach the HTTP port through NAT or a proxy that hides their address, or if they are \
+         given addresses without DHCP. It is off by itself when the DHCP listener is off.",
+    ),
     // --- storage and access ------------------------------------------------
     Spec {
         key: "PXE_API_TOKEN",
         section: "Access and storage",
         label: "API token",
         kind: Kind::Secret,
-        default: "(unset: writing endpoints are closed)",
-        help: "Guards everything that changes what a machine will boot. Unset means those \
-               endpoints are CLOSED, not open — this server decides what a fleet executes at \
-               power-on, and the convenient default would be a remote-code-execution primitive \
-               on a boot network. Reading the inventory never needs it.",
+        default: "(unset: the management API is closed)",
+        help: "Guards the management API, reads included, and the live feed. Unset means they \
+               are CLOSED, not open — this server decides what a fleet executes at power-on, \
+               and the convenient default would be a remote-code-execution primitive on a boot \
+               network. Machines boot without it.",
         choices: None,
     },
     spec(

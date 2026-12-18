@@ -94,6 +94,13 @@ pub const KEYS: &[Key] = &[
     key("tftp.root", "PXE_TFTP_ROOT", Text),
     key("tftp.max_block_size", "PXE_TFTP_MAX_BLOCK_SIZE", Integer),
     key("tftp.max_window_size", "PXE_TFTP_MAX_WINDOW_SIZE", Integer),
+    key("tftp.max_transfers", "PXE_TFTP_MAX_TRANSFERS", Integer),
+    key(
+        "tftp.max_transfers_per_client",
+        "PXE_TFTP_MAX_TRANSFERS_PER_CLIENT",
+        Integer,
+    ),
+    key("boot.verify_source", "PXE_BOOT_VERIFY_SOURCE", Boolean),
     key("smb.enabled", "PXE_SMB_ENABLED", Boolean),
     key("smb.bind", "PXE_SMB_BIND", Text),
     key("smb.port", "PXE_SMB_PORT", Integer),

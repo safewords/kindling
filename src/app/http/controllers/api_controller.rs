@@ -1,8 +1,7 @@
 //! The management API.
 //!
-//! Reads are open; anything that changes what a machine will boot is behind
-//! the token — see `middleware/require_token.rs` for why that asymmetry is
-//! deliberate rather than lazy.
+//! All of it behind the token except `health` — see
+//! `middleware/require_token.rs` for why.
 
 use rainier_framework::prelude::*;
 use serde::Deserialize;
@@ -18,7 +17,16 @@ use crate::pxe::mac::MacAddr;
 use crate::pxe::policy;
 
 /// `GET /api/health`
+///
+/// That the process is up and answering, and nothing about what it is
+/// running: this is the one API route with no token on it, because the thing
+/// that asks is a probe. What is running is `GET /api/status`.
 pub async fn health() -> Result<Response> {
+    Ok(Response::json(&serde_json::json!({ "status": "ok" })))
+}
+
+/// `GET /api/status` — what is running, and at which policy revision.
+pub async fn status() -> Result<Response> {
     let rules = resolve::<RuleStore>()?;
     let current = rules.current();
     let hosts = resolve::<HostRepository>()?;

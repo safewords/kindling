@@ -1,9 +1,15 @@
 //! The management API.
 //!
-//! Split by what a call *does*, not by what it addresses: reading is open, and
-//! everything that changes what a machine will boot — including the policy and
-//! the configuration — is inside the guarded group. Reading that split off the
-//! indentation is the point.
+//! All of it is behind the token, reads included. A profile is a whole boot
+//! script — kernel arguments, install URLs, whatever an operator put in it —
+//! and the inventory is a map of the network, so "only reading" is not a
+//! reason for either to be open to anything that can reach the port.
+//!
+//! The one exception is `/api/health`, which says that the process is up and
+//! nothing else, because the thing that asks it is a probe with no token.
+//!
+//! Still split by what a call *does*: the first group changes nothing, the
+//! second changes what a machine will boot.
 
 use rainier_framework::prelude::*;
 
@@ -15,9 +21,19 @@ pub fn routes(router: &mut Router) {
         GroupAttributes::new()
             .prefix("api")
             .name("api.")
-            .middleware(kernel::api()),
+            .middleware(kernel::open()),
         |router| {
             router.get("/health", api_controller::health).name("health");
+        },
+    );
+
+    router.group(
+        GroupAttributes::new()
+            .prefix("api")
+            .name("api.")
+            .middleware(kernel::guarded()),
+        |router| {
+            router.get("/status", api_controller::status).name("status");
 
             // --- the inventory ---
             router
@@ -60,9 +76,9 @@ pub fn routes(router: &mut Router) {
                 .get("/config", config_controller::show)
                 .name("config.show");
 
-            // Checking a document changes nothing, so it is authorised as a
-            // read. An editor that could only validate by saving would be an
-            // editor that encourages saving to find out.
+            // Checking a document changes nothing and records no revision.
+            // An editor that could only validate by saving would be an editor
+            // that encourages saving to find out.
             router
                 .post("/policy/validate", policy_controller::validate)
                 .name("policy.validate");

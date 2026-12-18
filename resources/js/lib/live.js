@@ -1,4 +1,5 @@
 import { onBeforeUnmount, reactive } from "vue";
+import { session } from "./api.js";
 
 /**
  * The one connection to `/ws/live`, shared by every screen.
@@ -7,6 +8,12 @@ import { onBeforeUnmount, reactive } from "vue";
  * a socket per page would reconnect on every click — and a boot event that
  * arrived in the gap would be on nobody's screen. The connection outlives the
  * pages; pages only subscribe and unsubscribe.
+ *
+ * The feed needs the API token, like the API it mirrors. A browser cannot put
+ * a header on a WebSocket, and a token in the address would be in every access
+ * log, so it is the first message sent: `auth <token>`. The server says
+ * nothing until it has it, and closes a connection that sends anything else.
+ * With no token saved there is nothing to connect with, so this waits for one.
  *
  * What arrives is `{ type, data }`: `event` (a boot log row), `host` (a
  * machine as it now is), `host.forgotten`, `policy`, `config`, and `resync`.
@@ -73,6 +80,12 @@ function connect() {
   clearTimeout(retry);
   retry = null;
 
+  // Nothing to present yet. `restartLive` is called when a token is saved.
+  if (!session.token) {
+    live.state = "reconnecting";
+    return;
+  }
+
   let ws;
   try {
     ws = new WebSocket(url());
@@ -84,9 +97,9 @@ function connect() {
 
   ws.onopen = () => {
     lastHeard = Date.now();
-    live.attempts = 0;
-    live.state = "live";
-    live.since = new Date();
+    // The token first; the greeting that comes back is what says it was
+    // accepted, and only then is the feed live.
+    ws.send(`auth ${session.token}`);
 
     clearInterval(heartbeat);
     heartbeat = setInterval(() => {
@@ -110,6 +123,9 @@ function connect() {
     if (!parsed?.type) return;
 
     if (parsed.type === "hello") {
+      live.attempts = 0;
+      live.state = "live";
+      live.since = new Date();
       // A reconnect means a gap nobody heard, so every page loads again. The
       // first connection needs no such thing: the pages have only just loaded.
       if (everConnected) dispatch("resync", { missed: null });
@@ -167,6 +183,23 @@ document.addEventListener("visibilitychange", () => {
 /** Open the connection. Called once, at startup. */
 export function startLive() {
   if (!socket && !retry) connect();
+}
+
+/**
+ * Connect again with the token as it now is, and have every page load again.
+ * Called when a token is saved: until then the feed was closed to this tab and
+ * the pages' requests were being refused.
+ */
+export function restartLive() {
+  clearTimeout(retry);
+  retry = null;
+  live.attempts = 0;
+  const old = socket;
+  socket = null;
+  clearInterval(heartbeat);
+  if (old) old.close();
+  connect();
+  dispatch("resync", { missed: null });
 }
 
 /**

@@ -3,9 +3,9 @@ import { reactive } from "vue";
 /**
  * The one place that knows how to talk to this server.
  *
- * Two things live here rather than in the components. The token, because it is
- * attached to every request and a component that forgets is a component that
- * silently reads instead of writing. And the *shape of a failure* — this
+ * Two things live here rather than in the components. The token, because
+ * every request but the health probe needs it — reads included — and a
+ * component that forgot it would simply be refused. And the *shape of a failure* — this
  * server answers a refused write with a sentence written for a person, and
  * throwing that sentence is what lets every caller show it without inventing
  * its own wording.
@@ -19,7 +19,7 @@ const LEGACY_TOKEN_KEY = "safewords-pxe.token";
 /** Shared, so every screen sees the same token and the same server facts. */
 export const session = reactive({
   token: localStorage.getItem(TOKEN_KEY) || localStorage.getItem(LEGACY_TOKEN_KEY) || "",
-  /** Set when a write came back 401/503, so the shell can ask for a token. */
+  /** Set when a request came back 401/503, so the shell can ask for a token. */
   needsToken: false,
   /** Set when the server says no token is configured at all. */
   tokenNotConfigured: false,
@@ -61,8 +61,7 @@ async function request(method, path, body) {
 
   const headers = { accept: "application/json", "x-pxe-actor": "web" };
   if (body !== undefined) headers["content-type"] = "application/json";
-  // Sent on reads too. Reads do not need it, but a server configured to
-  // require one later should not need a second code path.
+  // On everything: the server refuses a read without it as it does a write.
   if (session.token) headers["x-pxe-token"] = session.token;
   // A policy edit says which revision it was made against, so a change
   // somebody else made in the meantime is refused rather than overwritten.
@@ -96,7 +95,7 @@ async function request(method, path, body) {
 
   if (response.ok) return payload;
 
-  // 401 means the token is wrong or missing; 503 from a write means the
+  // 401 means the token is wrong or missing; 503 naming the token means the
   // server has none configured, which is a different conversation and gets a
   // different message.
   if (response.status === 401) {
@@ -127,7 +126,7 @@ const query = (params) => {
 };
 
 export const api = {
-  health: () => request("GET", "/api/health"),
+  status: () => request("GET", "/api/status"),
 
   // --- machines ---
   hosts: (params) => request("GET", `/api/hosts${query(params)}`),

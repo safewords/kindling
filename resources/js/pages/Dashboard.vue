@@ -17,7 +17,7 @@ const loading = ref(true);
 async function load() {
   try {
     const [h, inventory, log] = await Promise.all([
-      api.health(),
+      api.status(),
       api.hosts({ per_page: 1 }),
       api.events({ limit: RECENT }),
     ]);
@@ -41,7 +41,7 @@ async function load() {
  */
 const recount = coalesced(async () => {
   try {
-    const [h, inventory] = await Promise.all([api.health(), api.hosts({ per_page: 1 })]);
+    const [h, inventory] = await Promise.all([api.status(), api.hosts({ per_page: 1 })]);
     health.value = h;
     hosts.value = inventory;
   } catch {

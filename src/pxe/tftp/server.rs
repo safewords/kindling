@@ -18,8 +18,8 @@
 //! cannot point at an old address, and a file of the same name in the root is
 //! ignored.
 
-use std::collections::BTreeMap;
-use std::net::SocketAddr;
+use std::collections::{BTreeMap, HashMap};
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -71,7 +71,23 @@ pub struct Limits {
     pub max_window_size: u16,
     pub timeout: Duration,
     pub retries: u32,
+    /// The most transfers in progress at once, from every client together.
+    ///
+    /// TFTP has no handshake before the server commits a socket, a buffer and
+    /// an open file to a request, so without a ceiling a stream of forged
+    /// read requests is a stream of those. A request over the limit is
+    /// dropped; a real client retransmits it.
+    pub max_transfers: usize,
+    /// The most transfers in progress at once from one address. A machine
+    /// fetches one file at a time, so this only has to leave room for a
+    /// client that retransmitted a request it had not yet had an answer to.
+    pub max_transfers_per_client: usize,
 }
+
+/// The longest retransmission timeout a client may negotiate (RFC 2349 allows
+/// up to 255 seconds). Multiplied by the retries, the timeout is how long an
+/// abandoned transfer keeps its socket, so it is not the client's to stretch.
+pub const MAX_NEGOTIATED_TIMEOUT: u64 = 10;
 
 impl Default for Limits {
     fn default() -> Self {
@@ -80,6 +96,8 @@ impl Default for Limits {
             max_window_size: 16,
             timeout: Duration::from_secs(3),
             retries: 5,
+            max_transfers: 256,
+            max_transfers_per_client: 16,
         }
     }
 }
@@ -147,6 +165,10 @@ impl TftpServer {
         })?;
 
         Ok(Bound {
+            admission: Admission::new(
+                self.limits.max_transfers,
+                self.limits.max_transfers_per_client,
+            ),
             server: Arc::new(self),
             socket,
         })
@@ -411,7 +433,7 @@ impl TftpServer {
 
         let timeout = match request.option_u64("timeout") {
             Some(seconds) => {
-                let seconds = seconds.clamp(1, 255);
+                let seconds = seconds.clamp(1, MAX_NEGOTIATED_TIMEOUT);
                 granted.insert("timeout".to_string(), seconds.to_string());
                 Duration::from_secs(seconds)
             }
@@ -435,6 +457,73 @@ impl TftpServer {
 pub struct Bound {
     server: Arc<TftpServer>,
     socket: UdpSocket,
+    admission: Admission,
+}
+
+/// How many transfers are in progress, in total and per client address.
+///
+/// Checked in the receive loop, before anything is spawned: the point is that
+/// a datagram over the limit costs nothing but the read that received it.
+#[derive(Clone)]
+struct Admission {
+    total: Arc<tokio::sync::Semaphore>,
+    per_client: usize,
+    clients: Arc<std::sync::Mutex<HashMap<IpAddr, usize>>>,
+}
+
+/// Why a request was not admitted.
+#[derive(Debug, PartialEq, Eq)]
+enum Refused {
+    ServerFull,
+    ClientFull,
+}
+
+/// A place in the count, given back when the transfer ends however it ends.
+struct Admitted {
+    _total: tokio::sync::OwnedSemaphorePermit,
+    clients: Arc<std::sync::Mutex<HashMap<IpAddr, usize>>>,
+    client: IpAddr,
+}
+
+impl Admission {
+    fn new(total: usize, per_client: usize) -> Self {
+        Self {
+            total: Arc::new(tokio::sync::Semaphore::new(total.max(1))),
+            per_client: per_client.max(1),
+            clients: Arc::new(std::sync::Mutex::new(HashMap::new())),
+        }
+    }
+
+    fn admit(&self, client: IpAddr) -> Result<Admitted, Refused> {
+        let total = Arc::clone(&self.total)
+            .try_acquire_owned()
+            .map_err(|_| Refused::ServerFull)?;
+
+        let mut clients = self.clients.lock().unwrap_or_else(|e| e.into_inner());
+        let held = clients.entry(client).or_insert(0);
+        if *held >= self.per_client {
+            return Err(Refused::ClientFull);
+        }
+        *held += 1;
+
+        Ok(Admitted {
+            _total: total,
+            clients: Arc::clone(&self.clients),
+            client,
+        })
+    }
+}
+
+impl Drop for Admitted {
+    fn drop(&mut self) {
+        let mut clients = self.clients.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(held) = clients.get_mut(&self.client) {
+            *held -= 1;
+            if *held == 0 {
+                clients.remove(&self.client);
+            }
+        }
+    }
 }
 
 impl Bound {
@@ -462,9 +551,37 @@ impl Bound {
                 }
             };
 
+            // Before the copy and the spawn, so a request over the limit
+            // costs this read and nothing else. Not answered: a real client
+            // retransmits, and an error packet would be one more thing a
+            // forged source address could be made to receive.
+            let admitted = match self.admission.admit(peer.ip()) {
+                Ok(admitted) => admitted,
+                Err(Refused::ServerFull) => {
+                    tracing::warn!(
+                        %peer,
+                        limit = self.server.limits.max_transfers,
+                        "TFTP is at its limit of transfers in progress; dropped a request"
+                    );
+                    continue;
+                }
+                Err(Refused::ClientFull) => {
+                    tracing::debug!(
+                        %peer,
+                        limit = self.server.limits.max_transfers_per_client,
+                        "this client is at its limit of TFTP transfers in progress; dropped a \
+                         request"
+                    );
+                    continue;
+                }
+            };
+
             let datagram = buffer[..length].to_vec();
             let server = Arc::clone(&self.server);
-            tokio::spawn(async move { server.dispatch(&datagram, peer).await });
+            tokio::spawn(async move {
+                server.dispatch(&datagram, peer).await;
+                drop(admitted);
+            });
         }
     }
 }
@@ -807,13 +924,58 @@ mod tests {
     }
 
     #[test]
-    fn a_timeout_is_clamped_into_the_range_the_option_allows() {
+    fn a_timeout_is_clamped_to_what_this_server_will_wait() {
         let (granted, _, _, timeout) = server().negotiate(&request(&[("timeout", "0")]), 1000);
         assert_eq!(timeout, Duration::from_secs(1));
         assert_eq!(granted.get("timeout").map(String::as_str), Some("1"));
 
-        let (_, _, _, timeout) = server().negotiate(&request(&[("timeout", "9000")]), 1000);
-        assert_eq!(timeout, Duration::from_secs(255));
+        // The option allows 255 seconds. Times the retries, that is a socket
+        // and an open file held for twenty-five minutes by one datagram.
+        for asked in ["255", "9000"] {
+            let (granted, _, _, timeout) =
+                server().negotiate(&request(&[("timeout", asked)]), 1000);
+            assert_eq!(timeout, Duration::from_secs(10), "{asked}");
+            assert_eq!(granted.get("timeout").map(String::as_str), Some("10"));
+        }
+    }
+
+    #[test]
+    fn transfers_are_counted_per_client_and_in_total_and_given_back() {
+        let ip = |last: u8| IpAddr::from([10, 0, 0, last]);
+        let admission = Admission::new(3, 2);
+
+        let first = admission.admit(ip(1)).expect("room");
+        let _second = admission.admit(ip(1)).expect("room");
+        assert_eq!(admission.admit(ip(1)).err(), Some(Refused::ClientFull));
+
+        // Another client is not held back by the first one's share…
+        let _third = admission.admit(ip(2)).expect("room");
+        // …until the server as a whole is full.
+        assert_eq!(admission.admit(ip(3)).err(), Some(Refused::ServerFull));
+
+        // A transfer that ends gives its place back, to both counts.
+        drop(first);
+        let _again = admission.admit(ip(1)).expect("room again");
+        assert_eq!(admission.admit(ip(3)).err(), Some(Refused::ServerFull));
+    }
+
+    #[test]
+    fn a_client_refused_for_its_own_share_does_not_use_up_the_servers() {
+        let ip = |last: u8| IpAddr::from([10, 0, 0, last]);
+        let admission = Admission::new(2, 1);
+
+        let _held = admission.admit(ip(1)).expect("room");
+        for _ in 0..10 {
+            assert_eq!(admission.admit(ip(1)).err(), Some(Refused::ClientFull));
+        }
+        assert!(
+            admission.admit(ip(2)).is_ok(),
+            "the second place is still there"
+        );
+        assert!(
+            admission.clients.lock().unwrap().get(&ip(2)).is_none(),
+            "and a client with nothing in progress is not kept"
+        );
     }
 
     #[test]
