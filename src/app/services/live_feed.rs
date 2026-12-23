@@ -22,8 +22,8 @@
 //! the message is not even built.
 //!
 //! **It carries what the read API already shows, and nothing else.** Watching
-//! needs no token, exactly as `GET /api/hosts` needs none, so a message must
-//! never carry what a token guards: not the token, not a configuration value.
+//! needs the token, exactly as `GET /api/hosts` does, and a message still never
+//! carries a secret: not the token itself, not a configuration value.
 //! A configuration change is announced by the *names* of the settings that
 //! changed.
 
@@ -212,9 +212,9 @@ mod tests {
 
     #[test]
     fn a_configuration_change_carries_names_and_never_values() {
-        // Watching needs no token, so a value — the API token itself, a
-        // database password — must never be in a message. The type makes that
-        // true: there is nowhere to put one.
+        // A value — the API token itself, a database password — must never be
+        // in a message, even to a client that presented the token. The type
+        // makes that true: there is nowhere to put one.
         let value = parse(
             &LiveUpdate::Config {
                 changed: vec!["PXE_API_TOKEN".into()],
