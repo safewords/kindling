@@ -43,3 +43,7 @@ What changed for somebody running kindling. The format follows
   reload that ran while the policy was being changed, from the command line or
   the admin interface, could leave the server on the old policy while it
   reported the new revision, until the next change or a restart.
+- **Searching the inventory finds what was typed.** A `%` or `_` in the
+  search box or the tag filter stood for "anything" and "any one character",
+  so filtering by the tag `lab_1` also listed machines tagged `labX1`. Both
+  are now ordinary characters.
