@@ -36,3 +36,10 @@ What changed for somebody running kindling. The format follows
   longer aborts the request's task.**
 - The README now says plainly what is readable without a token: every
   profile, by name, and every file under the boot root.
+
+### Fixed
+
+- **A policy change is no longer missed when it lands during a reload.** A
+  reload that ran while the policy was being changed, from the command line or
+  the admin interface, could leave the server on the old policy while it
+  reported the new revision, until the next change or a restart.

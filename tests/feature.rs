@@ -12,7 +12,7 @@
 
 use std::sync::Arc;
 
-use pxe::app::repositories::{BootEventRepository, HostRepository};
+use pxe::app::repositories::{BootEventRepository, HostRepository, PolicyRepository};
 use pxe::app::services::{BootService, EditMeta, RuleStore};
 use pxe::pxe::mac::MacAddr;
 use pxe::pxe::rules::PolicyDocument;
@@ -1256,6 +1256,142 @@ async fn a_change_that_would_not_load_is_refused_and_the_running_policy_is_untou
     let after = policy(&server).await;
     assert_eq!(before["document"], after["document"], "nothing was stored");
     assert_eq!(before["revision"], after["revision"]);
+}
+
+struct PolicyFile(std::path::PathBuf);
+
+impl PolicyFile {
+    async fn new(name: &str) -> Self {
+        let file = Self(std::env::temp_dir().join(format!(
+            "kindling-policy-{name}-{}.sqlite",
+            std::process::id()
+        )));
+        file.remove();
+        let database = file.open().await;
+        database
+            .statement("PRAGMA journal_mode = WAL")
+            .await
+            .unwrap();
+        pxe::database::migrations::all()
+            .run(&database)
+            .await
+            .unwrap();
+        file
+    }
+
+    async fn open(&self) -> Database {
+        let url = format!("sqlite://{}?mode=rwc", self.0.display());
+        Database::new(
+            rainier_framework::drivers::sql::SeaOrmExecutor::connect(
+                &url,
+                &rainier_orm::PoolConfig::default(),
+            )
+            .await
+            .unwrap(),
+        )
+    }
+
+    async fn store(&self) -> RuleStore {
+        let store = RuleStore::database(Arc::new(PolicyRepository::new(self.open().await)));
+        store.load().await.unwrap();
+        store
+    }
+
+    fn remove(&self) {
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", self.0.display()));
+        }
+    }
+}
+
+impl Drop for PolicyFile {
+    fn drop(&mut self) {
+        self.remove();
+    }
+}
+
+async fn set_the_timezone(store: &RuleStore, minutes: i64) {
+    store
+        .apply(EditMeta::new("a new timezone", "test"), |document| {
+            document.settings.timezone_offset_minutes = minutes;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+async fn stalling_after<T>(waits: usize, work: impl std::future::Future<Output = T>) -> T {
+    let mut work = std::pin::pin!(work);
+    let mut waited = 0;
+    let early = std::future::poll_fn(|context| match work.as_mut().poll(context) {
+        std::task::Poll::Ready(done) => std::task::Poll::Ready(Some(done)),
+        std::task::Poll::Pending if waited == waits => std::task::Poll::Ready(None),
+        std::task::Poll::Pending => {
+            waited += 1;
+            std::task::Poll::Pending
+        }
+    })
+    .await;
+    match early {
+        Some(done) => done,
+        None => {
+            tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+            work.await
+        }
+    }
+}
+
+async fn assert_it_runs_what_is_stored_or_knows_it_does_not(store: &RuleStore, waits: usize) {
+    let repository = store.repository().unwrap();
+    let newest = repository.latest().await.unwrap().map(|r| r.id);
+    if store.revision() == newest {
+        assert_eq!(
+            store.current().to_document().settings,
+            repository.load().await.unwrap().settings,
+            "stalled after {waits} waits, running revision {newest:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_slow_reload_never_labels_the_old_policy_with_another_processs_new_revision() {
+    let file = PolicyFile::new("two-processes").await;
+    let server = file.store().await;
+    let command_line = file.store().await;
+
+    for waits in 0..30 {
+        command_line.reload().await.unwrap();
+        let (reloaded, ()) = tokio::join!(
+            stalling_after(waits, server.reload()),
+            set_the_timezone(&command_line, waits as i64 + 1),
+        );
+        reloaded.unwrap();
+        assert_it_runs_what_is_stored_or_knows_it_does_not(&server, waits).await;
+    }
+}
+
+#[tokio::test]
+async fn a_slow_reload_never_puts_back_the_policy_a_change_replaced() {
+    let file = PolicyFile::new("one-process").await;
+    let server = file.store().await;
+
+    for waits in 0..30 {
+        let (reloaded, ()) = tokio::join!(
+            stalling_after(waits, server.reload()),
+            set_the_timezone(&server, waits as i64 + 1),
+        );
+        reloaded.unwrap();
+        assert_eq!(
+            server
+                .current()
+                .to_document()
+                .settings
+                .timezone_offset_minutes,
+            waits as i64 + 1,
+            "stalled after {waits} waits"
+        );
+        assert_it_runs_what_is_stored_or_knows_it_does_not(&server, waits).await;
+    }
 }
 
 #[tokio::test]
