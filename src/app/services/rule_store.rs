@@ -133,7 +133,8 @@ pub struct RuleStore {
     /// The last failed load, kept so the admin UI can show it. A reload that
     /// failed silently is a policy somebody believes is live.
     last_error: RwLock<Option<(DateTime<Utc>, String)>>,
-    /// One change at a time: each is computed from the one before.
+    /// One change or reload at a time: a change is computed from the one before,
+    /// and a reload must not swap in rows read before a change replaced them.
     writing: tokio::sync::Mutex<()>,
     live: LiveFeed,
 }
@@ -307,14 +308,15 @@ impl RuleStore {
         let repository = self.repository.as_ref().ok_or_else(|| {
             LoadError::one("this policy was supplied directly and has nothing to reload")
         })?;
+        let _writing = self.writing.lock().await;
 
         let loaded = async {
-            let document = repository.load().await.map_err(storage_problem)?;
             let revision = repository
                 .latest()
                 .await
                 .map_err(storage_problem)?
                 .map(|r| r.id);
+            let document = repository.load().await.map_err(storage_problem)?;
             let rules = RuleSet::from_document(document, Origin::Database)?;
             Ok::<_, LoadError>((rules, revision))
         }
