@@ -141,8 +141,8 @@ pub async fn patch(request: Req) -> Result<Response> {
 ///
 /// Both writing endpoints end here, which makes it the one place settings
 /// changes can be announced from. The announcement carries the setting
-/// *names* and never their values: watching needs no token, and one of these
-/// settings is the token.
+/// *names* and never their values: a setting can be a secret, and one of them
+/// is the API token.
 fn saved(changed: &[String]) -> Response {
     if let Ok(live) = resolve::<LiveFeed>() {
         live.publish(|| LiveUpdate::Config {

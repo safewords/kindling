@@ -1723,7 +1723,7 @@ async fn the_policy_cannot_be_exported_to_or_imported_from_a_file() {
 }
 
 #[tokio::test]
-async fn validating_a_document_changes_nothing_and_needs_no_token() {
+async fn validating_a_document_changes_nothing() {
     // An editor that can only check by saving is one that teaches people to
     // save to find out.
     let server = Server::boot().await;
