@@ -13,6 +13,7 @@
 use std::ops::Deref;
 
 use chrono::{DateTime, Utc};
+use rainier_framework::database::expression::{any, col};
 use rainier_framework::prelude::*;
 
 use crate::app::models::Host;
@@ -173,19 +174,15 @@ impl HostRepository {
             .when(term.is_some(), |criteria| {
                 // One typed box over the columns somebody would read off a
                 // screen or a sticker.
-                let pattern = format!("%{}%", term.unwrap_or_default());
-                criteria.or_where(|any| {
-                    any.where_like("mac", pattern.clone())
-                        .where_like("hostname", pattern.clone())
-                        .where_like("vendor", pattern.clone())
-                        .where_like("product", pattern.clone())
-                        .where_like("serial", pattern.clone())
-                })
+                let term = term.unwrap_or_default();
+                criteria.where_expr(any(["mac", "hostname", "vendor", "product", "serial"]
+                    .map(|column| col(column).contains(term))))
             })
             // Tags are JSON text, so this is a substring match on the encoded
             // array. Quoting the tag keeps `lab` from matching `lab-retired`.
             .when(tag.is_some(), |criteria| {
-                criteria.where_like("tags", format!("%\"{}\"%", tag.unwrap_or_default()))
+                let quoted = format!("\"{}\"", tag.unwrap_or_default());
+                criteria.where_expr(col("tags").contains(&quoted))
             });
 
         self.inner.paginate_matching(criteria, page, per_page).await

@@ -710,6 +710,94 @@ async fn a_tag_carves_a_machine_out_of_the_policy() {
     );
 }
 
+async fn host_named(server: &Server, address: &str, hostname: &str) {
+    server
+        .app
+        .get(&server.boot_url(address, ""))
+        .await
+        .assert_ok();
+    let mut host = server.hosts().by_mac(mac(address)).await.unwrap().unwrap();
+    host.hostname = Some(hostname.into());
+    server.hosts().save(&host).await.unwrap();
+}
+
+async fn hostnames_found(server: &Server, query: &str) -> Vec<String> {
+    let response = server.app.get(&format!("/api/hosts?{query}")).await;
+    response.assert_ok();
+    let mut names: Vec<String> = response.json()["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|host| host["hostname"].as_str().unwrap().to_string())
+        .collect();
+    names.sort();
+    names
+}
+
+#[tokio::test]
+async fn an_underscore_in_a_host_search_is_searched_for_literally() {
+    let server = Server::boot().await;
+    host_named(&server, "18:66:da:00:00:01", "node_1").await;
+    host_named(&server, "18:66:da:00:00:02", "nodex1").await;
+
+    assert_eq!(hostnames_found(&server, "search=node_1").await, ["node_1"]);
+}
+
+#[tokio::test]
+async fn a_percent_in_a_host_search_is_searched_for_literally() {
+    let server = Server::boot().await;
+    host_named(&server, "18:66:da:00:00:01", "load50%").await;
+    host_named(&server, "18:66:da:00:00:02", "load500").await;
+
+    assert_eq!(hostnames_found(&server, "search=50%25").await, ["load50%"]);
+}
+
+#[tokio::test]
+async fn a_host_search_matches_part_of_any_column_a_person_would_read() {
+    let server = Server::boot().await;
+    host_named(&server, "18:66:da:00:00:01", "first").await;
+    host_named(&server, "18:66:da:00:00:02", "second").await;
+    let mut host = server
+        .hosts()
+        .by_mac(mac("18:66:da:00:00:02"))
+        .await
+        .unwrap()
+        .unwrap();
+    host.vendor = Some("Acme Corp".into());
+    host.product = Some("Tower 9".into());
+    host.serial = Some("SN-778".into());
+    server.hosts().save(&host).await.unwrap();
+
+    for part in ["00:00:02", "seco", "cme", "ower", "778"] {
+        assert_eq!(
+            hostnames_found(&server, &format!("search={part}")).await,
+            ["second"],
+            "{part}"
+        );
+    }
+    assert_eq!(
+        hostnames_found(&server, "search=18:66").await,
+        ["first", "second"]
+    );
+}
+
+#[tokio::test]
+async fn a_tag_filter_matches_that_whole_tag_and_no_other() {
+    let server = Server::boot().await;
+    for (address, tag) in [
+        ("18:66:da:00:00:01", "lab_1"),
+        ("18:66:da:00:00:02", "labX1"),
+        ("18:66:da:00:00:03", "lab_1-retired"),
+    ] {
+        host_named(&server, address, tag).await;
+        let mut host = server.hosts().by_mac(mac(address)).await.unwrap().unwrap();
+        host.add_tag(tag);
+        server.hosts().save(&host).await.unwrap();
+    }
+
+    assert_eq!(hostnames_found(&server, "tag=lab_1").await, ["lab_1"]);
+}
+
 #[tokio::test]
 async fn the_rule_tester_explains_itself_and_changes_nothing() {
     let server = Server::boot().await;
