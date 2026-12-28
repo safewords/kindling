@@ -67,6 +67,7 @@ smb-server = { version = "0.12.1", default-features = false, features = ["localf
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }
 
+# No LTO here: Containerfile turns it on for the image that ships (CARGO_PROFILE_RELEASE_LTO),
+# so a local release build does not pay for it.
 [profile.release]
-lto = "thin"
 codegen-units = 1

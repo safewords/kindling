@@ -17,25 +17,26 @@
 #     -v kindling-storage:/srv/kindling/storage -v ./tftproot:/srv/kindling/tftproot:ro \
 #     ghcr.io/safewords/kindling:latest
 
-FROM node:22-bookworm-slim AS frontend
+FROM node:26-trixie-slim AS frontend
 WORKDIR /src
 COPY package.json package-lock.json vite.config.js ./
 RUN npm ci --no-audit --no-fund
 COPY resources resources
 RUN npm run build
 
-FROM rust:1.100.0-bookworm AS build
+FROM rust:1.100.1-trixie AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY src src
 COPY ipxe ipxe
+# LTO is set here and not in Cargo.toml, so only the image that ships pays for it.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target \
-    cargo build --release --locked --bin pxe \
+    CARGO_PROFILE_RELEASE_LTO=thin cargo build --release --locked --bin pxe \
  && cp target/release/pxe /usr/local/bin/pxe
 
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates \
  && rm -rf /var/lib/apt/lists/*
