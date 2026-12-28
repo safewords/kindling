@@ -20,7 +20,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  RUST_TOOLCHAIN: 1.100.0
+  RUST_TOOLCHAIN: 1.100.1
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -64,7 +64,7 @@ jobs:
       # page carries the built bundle.
       - uses: actions/setup-node@v5
         with:
-          node-version: 22
+          node-version: 26
           cache: npm
       - run: npm ci --no-audit --no-fund && npm run build
       - run: cargo test --all-targets --locked
