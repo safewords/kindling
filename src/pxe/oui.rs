@@ -28,7 +28,7 @@ use super::mac::MacAddr;
 pub enum DeviceClass {
     /// Real hardware with a real NIC.
     Physical,
-    /// A hypervisor's synthetic NIC: VMware, KVM, Hyper-V, Xen, VirtualBox.
+    /// A hypervisor's synthetic NIC: `VMware`, KVM, Hyper-V, Xen, `VirtualBox`.
     Virtual,
     /// A single-board computer — a Pi, a Jetson, an Odroid.
     Sbc,
@@ -39,6 +39,7 @@ pub enum DeviceClass {
 }
 
 impl DeviceClass {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             DeviceClass::Physical => "physical",
@@ -64,6 +65,7 @@ pub struct Identification {
 }
 
 impl Identification {
+    #[must_use]
     pub fn vendor_or_unknown(&self) -> &str {
         self.vendor.as_deref().unwrap_or("unknown")
     }
@@ -238,6 +240,7 @@ impl Default for OuiDatabase {
 }
 
 impl OuiDatabase {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             extra: HashMap::new(),
@@ -245,10 +248,12 @@ impl OuiDatabase {
     }
 
     /// How many prefixes were loaded from disk on top of the built-ins.
+    #[must_use]
     pub fn loaded(&self) -> usize {
         self.extra.len()
     }
 
+    #[must_use]
     pub fn built_in() -> usize {
         BUILT_IN.len()
     }
@@ -274,6 +279,7 @@ impl OuiDatabase {
         Ok(Self::parse(&contents))
     }
 
+    #[must_use]
     pub fn parse(contents: &str) -> Self {
         let mut database = Self::new();
         for line in contents.lines() {
@@ -293,6 +299,7 @@ impl OuiDatabase {
     ///
     /// A loaded file wins over the built-in table: an operator who went to the
     /// trouble of supplying a vendor list meant it to be authoritative.
+    #[must_use]
     pub fn identify(&self, mac: MacAddr) -> Identification {
         let prefix = mac.oui();
         let locally_administered = mac.is_locally_administered();
@@ -329,6 +336,7 @@ impl OuiDatabase {
     }
 
     /// Every vendor name this database can produce, for the admin UI's filter.
+    #[must_use]
     pub fn vendors(&self) -> Vec<String> {
         let mut names: Vec<String> = BUILT_IN
             .iter()

@@ -23,7 +23,13 @@ use rainier_framework::prelude::*;
 use rainier_framework::server::{Kernel, Server, ServerOptions};
 
 use crate::app::services::BootService;
-use crate::config::keys::*;
+use crate::config::keys::{
+    PXE_DHCP_BIND, PXE_DHCP_BOOT_SERVER_PORT, PXE_DHCP_ENABLED, PXE_SMB_BIND, PXE_SMB_ENABLED,
+    PXE_SMB_PASSWORD, PXE_SMB_PORT, PXE_SMB_SHARES, PXE_SMB_USER, PXE_TFTP_BIND, PXE_TFTP_ENABLED,
+    PXE_TFTP_MAX_BLOCK_SIZE, PXE_TFTP_MAX_TRANSFERS, PXE_TFTP_MAX_TRANSFERS_PER_CLIENT,
+    PXE_TFTP_MAX_WINDOW_SIZE, PXE_TFTP_PORT, PXE_TFTP_ROOT, SERVER_HOST, SERVER_MAX_BODY_BYTES,
+    SERVER_PORT,
+};
 use crate::pxe::dhcp::proxy::ProxyDhcpServer;
 use crate::pxe::smb::SmbSettings;
 use crate::pxe::tftp::server::{Limits, TftpServer};
@@ -55,10 +61,10 @@ impl Command for ServeCommand {
         let settings = app.resolve::<rainier_framework::config::Config>()?;
         let service = app.resolve::<BootService>()?;
 
-        let host = args
-            .option("host")
-            .map(str::to_string)
-            .unwrap_or_else(|| settings.get_or(SERVER_HOST, "0.0.0.0".to_string()));
+        let host = args.option("host").map_or_else(
+            || settings.get_or(SERVER_HOST, "0.0.0.0".to_string()),
+            str::to_string,
+        );
         let port: u16 = args.parsed_or("port", settings.get_or(SERVER_PORT, 8080u16));
 
         let dhcp = !args.flag("no-dhcp") && settings.get_or(PXE_DHCP_ENABLED, true);
@@ -258,7 +264,7 @@ async fn first_to_stop(
 
     let mut listeners = listeners;
     poll_fn(|context| {
-        for listener in listeners.iter_mut() {
+        for listener in &mut listeners {
             if let Poll::Ready(outcome) = listener.as_mut().poll(context) {
                 return Poll::Ready(outcome);
             }

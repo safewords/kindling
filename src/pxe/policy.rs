@@ -54,6 +54,7 @@ pub enum DecisionSource {
 }
 
 impl DecisionSource {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             DecisionSource::Once => "once",
@@ -95,6 +96,7 @@ impl Decision {
 }
 
 /// Run the whole decision: overrides first, then the rules.
+#[must_use]
 pub fn decide(rules: &RuleSet, facts: &ClientFacts, overrides: &Overrides) -> Decision {
     let evaluation = rules.evaluate(facts);
 
@@ -204,6 +206,7 @@ pub struct FirmwareAnswer {
 /// These are the names the iPXE project's own builds carry, so an operator who
 /// downloaded them and dropped them in the TFTP root has a server that works
 /// with no `[bootloaders]` section at all.
+#[must_use]
 pub fn default_bootloader(arch_label: &str) -> &'static str {
     match arch_label {
         "bios" | "bios-http" => "undionly.kpxe",
@@ -217,6 +220,7 @@ pub fn default_bootloader(arch_label: &str) -> &'static str {
 /// Decide what to put in the boot file field of a DHCP answer.
 ///
 /// Returns `None` when the server should stay quiet.
+#[must_use]
 pub fn firmware_answer(
     decision: &Decision,
     facts: &ClientFacts,
@@ -271,6 +275,7 @@ pub fn firmware_answer(
 ///
 /// Split out because it is reached two ways: because iPXE was recognised, and
 /// because the loop breaker worked out that it should have been.
+#[must_use]
 pub fn script_answer(settings: &ServerSettings, reason: &'static str) -> FirmwareAnswer {
     FirmwareAnswer {
         file: format!("{}/boot.ipxe", settings.http_base.trim_end_matches('/')),
@@ -377,6 +382,7 @@ fn sanitise(text: &str) -> String {
 }
 
 /// Every profile with its label, for a menu or an API listing.
+#[must_use]
 pub fn profile_labels(rules: &RuleSet) -> BTreeMap<String, String> {
     rules
         .profiles()

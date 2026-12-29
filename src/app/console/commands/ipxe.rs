@@ -20,7 +20,7 @@ use rainier_framework::config::Config;
 use rainier_framework::console_kernel::{exit, io, Arguments, Command};
 use rainier_framework::prelude::*;
 
-use crate::config::keys::*;
+use crate::config::keys::{PXE_HTTP_BASE, PXE_TFTP_ROOT};
 
 /// Under the boot root, so a build can be tried on one machine before it is
 /// installed for all of them: a profile with
@@ -110,8 +110,7 @@ impl BuildInfo {
 
     fn commit_short(&self) -> &str {
         self.get("commit")
-            .map(|commit| &commit[..commit.len().min(12)])
-            .unwrap_or("?")
+            .map_or("?", |commit| &commit[..commit.len().min(12)])
     }
 }
 
@@ -417,7 +416,7 @@ impl Command for IpxeCommand {
         }
 
         if args.flag("install") {
-            return install_command(&root, &base, &arches, args);
+            return Ok(install_command(&root, &base, &arches, args));
         }
 
         status(&root, &base);
@@ -446,12 +445,9 @@ fn build(root: &Path, arches: &[&str], embed: &str, engine: Option<&str>) -> Res
     let out = root.join(BUILD_DIR);
     std::fs::create_dir_all(&out)
         .map_err(|e| Error::internal(format!("{}: {e}", out.display())))?;
-    let (context, out) = match (absolute(&context), absolute(&out)) {
-        (Ok(context), Ok(out)) => (context, out),
-        _ => {
-            eprintln!("could not work out absolute paths from the current directory");
-            return Ok(exit::FAILURE);
-        }
+    let (Ok(context), Ok(out)) = (absolute(&context), absolute(&out)) else {
+        eprintln!("could not work out absolute paths from the current directory");
+        return Ok(exit::FAILURE);
     };
 
     match embed {
@@ -502,22 +498,17 @@ fn build(root: &Path, arches: &[&str], embed: &str, engine: Option<&str>) -> Res
     Ok(exit::SUCCESS)
 }
 
-fn install_command(
-    root: &Path,
-    base: &str,
-    arches: &[&'static str],
-    args: &Arguments,
-) -> Result<i32> {
+fn install_command(root: &Path, base: &str, arches: &[&'static str], args: &Arguments) -> i32 {
     let explicit = args.option("arch").is_some_and(|arch| arch.trim() != "all");
     let steps = match plan_install(root, arches, explicit) {
         Ok(steps) if steps.is_empty() => {
             eprintln!("Nothing has been built yet. `pxe:ipxe --build` first.");
-            return Ok(exit::FAILURE);
+            return exit::FAILURE;
         }
         Ok(steps) => steps,
         Err(e) => {
             eprintln!("{e}");
-            return Ok(exit::FAILURE);
+            return exit::FAILURE;
         }
     };
 
@@ -543,7 +534,7 @@ fn install_command(
             "Rebuild with `pxe:ipxe --build` (which compiles in PXE_HTTP_BASE), or pass --force if \
              that server is the one you mean."
         );
-        return Ok(exit::FAILURE);
+        return exit::FAILURE;
     }
 
     let dry_run = args.flag("dry-run");
@@ -561,7 +552,7 @@ fn install_command(
         );
     }
     if dry_run {
-        return Ok(exit::SUCCESS);
+        return exit::SUCCESS;
     }
 
     let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S").to_string();
@@ -574,7 +565,7 @@ fn install_command(
                 );
             }
             println!("Installed. The next machine to boot gets it; nothing needs restarting.");
-            Ok(exit::SUCCESS)
+            exit::SUCCESS
         }
         Err(e) => {
             eprintln!(
@@ -582,7 +573,7 @@ fn install_command(
                  backed up first; the rest are untouched. On Windows a file being served over TFTP \
                  at that moment cannot be replaced — try again."
             );
-            Ok(exit::FAILURE)
+            exit::FAILURE
         }
     }
 }
@@ -612,24 +603,22 @@ fn status(root: &Path, base: &str) {
 
         let files: Vec<&str> = info
             .get("files")
-            .map(|files| files.split_whitespace().collect())
-            .unwrap_or_default();
+            .map_or_default(|files| files.split_whitespace().collect());
         for file in files {
             let built = build.dir.join(file);
             let size = std::fs::metadata(&built)
-                .map(|m| format!("{} KiB", m.len().div_ceil(1024)))
-                .unwrap_or_default();
+                .map_or_default(|m| format!("{} KiB", m.len().div_ceil(1024)));
             let installed = INSTALLS
                 .iter()
                 .find(|(arch, from, _)| *arch == build.arch && *from == file)
-                .map(
+                .map_or_else(
+                    || "build only".to_string(),
                     |(_, _, name)| match installed_state(&built, &root.join(name)) {
                         Installed::Same => format!("installed as {name}"),
                         Installed::Other => format!("not installed ({name} is another build)"),
                         Installed::Absent => format!("not installed ({name} absent)"),
                     },
-                )
-                .unwrap_or_else(|| "build only".to_string());
+                );
 
             rows.push(vec![
                 format!("{}/{file}", build.arch),

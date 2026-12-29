@@ -92,6 +92,7 @@ pub const BOOTSERVER_TYPE_PXE: u16 = 0;
 /// `boot_servers` is normally just this server. The menu exists for firmware
 /// that ignores the discovery control bits: one item, prompt timeout zero,
 /// which auto-selects without showing anything.
+#[must_use]
 pub fn proxy_vendor_options(
     description: &str,
     boot_servers: &[Ipv4Addr],
@@ -135,11 +136,12 @@ pub fn proxy_vendor_options(
 /// nothing else.
 ///
 /// No menu, on purpose. EDK2 — which is most UEFI PXE, Hyper-V's and the Dell
-/// PowerEdge 13th generation's included — treats a proxy offer with a boot
+/// `PowerEdge` 13th generation's included — treats a proxy offer with a boot
 /// menu as a PXE 1.0 offer, auto-selects the first item, and reads item type 0
 /// as "local boot": it aborts the network boot and starts DHCP over, for ever.
 /// Without a menu the offer is a BINL-style one, and the firmware takes the
 /// boot file it names (confirming on port 4011 first, which is answered).
+#[must_use]
 pub fn uefi_proxy_vendor_options(discovery_control: u8) -> Vec<u8> {
     let mut out = Vec::new();
     push(&mut out, pxe::DISCOVERY_CONTROL, &[discovery_control]);
@@ -149,6 +151,7 @@ pub fn uefi_proxy_vendor_options(discovery_control: u8) -> Vec<u8> {
 
 /// Build option 43 for the boot server acknowledgement on port 4011, which
 /// answers "which item did you pick" with "this one, layer zero".
+#[must_use]
 pub fn boot_item_vendor_options() -> Vec<u8> {
     let mut out = Vec::new();
     let mut item = Vec::with_capacity(4);
@@ -166,6 +169,7 @@ fn push(out: &mut Vec<u8>, code: u8, value: &[u8]) {
 }
 
 /// Read the sub-options out of an option 43 value.
+#[must_use]
 pub fn parse_vendor_options(bytes: &[u8]) -> Vec<(u8, Vec<u8>)> {
     let mut out = Vec::new();
     let mut index = 0usize;
@@ -195,6 +199,7 @@ pub fn parse_vendor_options(bytes: &[u8]) -> Vec<(u8, Vec<u8>)> {
 /// Firmware sends strings with a trailing NUL about half the time, and a
 /// vendor class with an invisible NUL on the end matches no glob anybody
 /// writes.
+#[must_use]
 pub fn to_string(bytes: &[u8]) -> String {
     let end = bytes
         .iter()
@@ -204,6 +209,7 @@ pub fn to_string(bytes: &[u8]) -> String {
 }
 
 /// The architecture from option 93, which is two bytes big-endian.
+#[must_use]
 pub fn client_arch(bytes: &[u8]) -> Option<u16> {
     if bytes.len() < 2 {
         return None;
@@ -217,6 +223,7 @@ pub fn client_arch(bytes: &[u8]) -> Option<u16> {
 /// The option is a one-byte type followed by sixteen bytes of UUID. Firmware
 /// that sends the sixteen bytes without the type byte exists, so both lengths
 /// are accepted.
+#[must_use]
 pub fn client_uuid(bytes: &[u8]) -> Option<String> {
     let uuid: &[u8] = match bytes.len() {
         17 => &bytes[1..],

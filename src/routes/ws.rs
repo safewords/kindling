@@ -12,6 +12,7 @@ use rainier_framework::prelude::*;
 use crate::app::http::sockets::LiveSocket;
 use crate::app::services::LiveFeed;
 
+#[must_use]
 pub fn routes(feed: LiveFeed, token: String) -> WebSocketRoutes {
     WebSocketRoutes::new().add("/ws/live", LiveSocket::new(feed, token))
 }

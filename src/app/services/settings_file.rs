@@ -388,6 +388,7 @@ pub const CATALOGUE: &[Spec] = &[
     },
 ];
 
+#[must_use]
 pub fn spec_for(key: &str) -> Option<&'static Spec> {
     CATALOGUE.iter().find(|spec| spec.key == key)
 }
@@ -436,10 +437,12 @@ impl SettingsFile {
     }
 
     /// The file this server was started with.
+    #[must_use]
     pub fn current() -> Self {
         Self::at(service_file::path())
     }
 
+    #[must_use]
     pub fn path(&self) -> &std::path::Path {
         &self.path
     }
@@ -448,6 +451,7 @@ impl SettingsFile {
     ///
     /// Empty rather than an error: every setting has a default, and the
     /// editor is how a file gets written.
+    #[must_use]
     pub fn read(&self) -> String {
         std::fs::read_to_string(&self.path).unwrap_or_default()
     }
@@ -457,6 +461,7 @@ impl SettingsFile {
     /// Read from the file rather than from the running configuration, because
     /// an editor edits the file — showing the live value would quietly present
     /// a detected address as though somebody had typed it.
+    #[must_use]
     pub fn settings(&self) -> Vec<Setting> {
         let declared = service_file::parse(&self.read()).unwrap_or_default();
 

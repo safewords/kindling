@@ -28,6 +28,7 @@ pub enum EventKind {
 }
 
 impl EventKind {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             EventKind::Offer => "offer",
@@ -67,6 +68,7 @@ impl Model for BootEvent {}
 
 impl BootEvent {
     /// A row for a decision this server made.
+    #[must_use]
     pub fn decided(
         facts: &ClientFacts,
         kind: EventKind,
@@ -109,6 +111,7 @@ impl BootEvent {
         }
     }
 
+    #[must_use]
     pub fn as_json(&self) -> serde_json::Value {
         serde_json::json!({
             "id": self.id,
@@ -125,6 +128,7 @@ impl BootEvent {
     }
 
     /// One line, for `pxe:log` and the dashboard.
+    #[must_use]
     pub fn summary(&self) -> String {
         let profile = self.profile.as_deref().unwrap_or("—");
         let detail = self.detail.as_deref().unwrap_or("");

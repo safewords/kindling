@@ -92,6 +92,7 @@ pub enum LiveUpdate {
 
 impl LiveUpdate {
     /// A successful reload, summarised the way `GET /api/health` summarises it.
+    #[must_use]
     pub fn policy_loaded(rules: &RuleSet) -> Self {
         Self::Policy {
             reloaded: true,
@@ -116,6 +117,7 @@ impl LiveUpdate {
     ///
     /// Serialised once per message rather than once per socket: forty open
     /// tabs should cost one `to_string`, not forty.
+    #[must_use]
     pub fn to_frame(&self) -> Arc<str> {
         // Every variant is plain data with string keys, so this cannot fail;
         // an empty object is the harmless answer if a future variant can.
@@ -139,6 +141,7 @@ impl Default for LiveFeed {
 }
 
 impl LiveFeed {
+    #[must_use]
     pub fn new() -> Self {
         let (sender, _) = broadcast::channel(BACKLOG);
         Self { sender }
@@ -146,17 +149,20 @@ impl LiveFeed {
 
     /// Start listening. Messages published before this call are not seen —
     /// a browser gets the state from the read API and the changes from here.
+    #[must_use]
     pub fn subscribe(&self) -> broadcast::Receiver<Arc<str>> {
         self.sender.subscribe()
     }
 
     /// How many connections are listening right now.
+    #[must_use]
     pub fn watchers(&self) -> usize {
         self.sender.receiver_count()
     }
 
     /// Whether anyone would hear a message. Callers with a message that costs
     /// a query to build ask first.
+    #[must_use]
     pub fn is_watched(&self) -> bool {
         self.watchers() > 0
     }

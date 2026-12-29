@@ -54,6 +54,7 @@ impl Model for PolicyRule {
 }
 
 impl PolicyRule {
+    #[must_use]
     pub fn from_rule(rule: &Rule, position: i64) -> Self {
         Self {
             id: 0,
@@ -73,6 +74,7 @@ impl PolicyRule {
         }
     }
 
+    #[must_use]
     pub fn to_rule(&self) -> Rule {
         Rule {
             name: self.name.clone(),
@@ -90,6 +92,7 @@ impl PolicyRule {
     }
 
     /// Whether writing `other` over this row would change anything.
+    #[must_use]
     pub fn same_as(&self, other: &PolicyRule) -> bool {
         self.to_rule() == other.to_rule() && self.position == other.position
     }
@@ -167,6 +170,7 @@ impl Model for PolicyRevision {}
 
 impl PolicyRevision {
     /// The listing shape: everything but the document.
+    #[must_use]
     pub fn as_summary(&self) -> serde_json::Value {
         serde_json::json!({
             "id": self.id,
@@ -204,6 +208,7 @@ pub struct RuleTemplate {
 impl Model for RuleTemplate {}
 
 impl RuleTemplate {
+    #[must_use]
     pub fn as_json(&self) -> serde_json::Value {
         serde_json::json!({
             "id": self.id,

@@ -157,7 +157,7 @@ impl BootService {
         let rules = self.rules.current();
         let host = self.hosts.by_mac(facts.mac).await.ok().flatten();
 
-        let overrides = host.as_ref().map(Host::overrides).unwrap_or_default();
+        let overrides = host.as_ref().map_or_default(Host::overrides);
         let facts = facts.with_inventory(
             overrides.tags.clone(),
             overrides.known,
@@ -260,8 +260,7 @@ impl BootService {
         let rules = self.rules.current();
         let source = facts
             .client_ip
-            .map(|ip| ip.to_string())
-            .unwrap_or_else(|| "an unknown address".to_string());
+            .map_or_else(|| "an unknown address".to_string(), |ip| ip.to_string());
 
         let profile = rules
             .settings()
@@ -313,7 +312,7 @@ impl BootService {
     /// One named profile, rendered for a machine. Nothing is recorded: this is
     /// a menu selection being followed, and the boot it leads to is what gets
     /// logged.
-    pub async fn named_profile(&self, name: &str, facts: ClientFacts) -> Result<String> {
+    pub fn named_profile(&self, name: &str, facts: ClientFacts) -> Result<String> {
         let rules = self.rules.current();
         policy::render_named(name, &facts, &rules, &self.settings).map_err(render_error)
     }
@@ -464,8 +463,7 @@ impl TftpEvents for BootService {
         let mac = self
             .mac_for_address(&peer)
             .await
-            .map(|mac| mac.to_string())
-            .unwrap_or_else(|| format!("ip:{}", peer.ip()));
+            .map_or_else(|| format!("ip:{}", peer.ip()), |mac| mac.to_string());
 
         self.record(BootEvent::plain(
             mac,

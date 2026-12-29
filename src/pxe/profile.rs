@@ -110,6 +110,7 @@ pub struct Profile {
 
 impl Profile {
     /// Which kind this is, stated or inferred.
+    #[must_use]
     pub fn kind(&self) -> ProfileKind {
         if let Some(kind) = self.kind {
             return kind;
@@ -123,6 +124,7 @@ impl Profile {
         ProfileKind::Kernel
     }
 
+    #[must_use]
     pub fn label_or(&self, name: &str) -> String {
         self.label.clone().unwrap_or_else(|| name.to_string())
     }
@@ -140,6 +142,7 @@ impl Profile {
     ///
     /// Checked when the file loads rather than when a machine boots, because
     /// the second one is discovered by a rack that did not come up.
+    #[must_use]
     pub fn problems(&self, name: &str) -> Vec<String> {
         let mut problems = Vec::new();
         match self.kind() {
@@ -361,7 +364,7 @@ fn render_kernel(
     let kernel = expand(kernel, context)?;
     match profile.cmdline.as_deref() {
         Some(cmdline) => {
-            script.push_str(&format!("kernel {kernel} {}\n", expand(cmdline, context)?))
+            script.push_str(&format!("kernel {kernel} {}\n", expand(cmdline, context)?));
         }
         None => script.push_str(&format!("kernel {kernel}\n")),
     }

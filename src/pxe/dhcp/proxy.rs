@@ -1,4 +1,4 @@
-//! ProxyDHCP: answering the boot half of the conversation and nothing else.
+//! `ProxyDHCP`: answering the boot half of the conversation and nothing else.
 //!
 //! This server hands out no addresses. A network already has something doing
 //! that — a router, a Windows server, somebody's `dnsmasq` — and standing up a
@@ -75,13 +75,12 @@ pub fn facts_from_packet(
 ) -> Option<ClientFacts> {
     let mac = packet.client_mac()?;
 
+    // No option 93 at all means an old BIOS client: the option postdates
+    // PXE and only BIOS firmware omits it.
     let arch = packet
         .option(code::CLIENT_ARCH)
         .and_then(|value| super::options::client_arch(&value))
-        .map(ClientArch::from_code)
-        // No option 93 at all means an old BIOS client: the option postdates
-        // PXE and only BIOS firmware omits it.
-        .unwrap_or(ClientArch::BIOS);
+        .map_or(ClientArch::BIOS, ClientArch::from_code);
 
     let client_ip = if packet.ciaddr.is_unspecified() {
         match source.ip() {
@@ -186,20 +185,21 @@ fn user_class(bytes: &[u8]) -> String {
 ///
 /// The check is the vendor class. Answering something that is not asking to
 /// network boot is how a proxy turns into a problem.
+#[must_use]
 pub fn is_boot_request(packet: &DhcpPacket) -> bool {
     packet
         .option_string(code::VENDOR_CLASS)
-        .map(|class| {
+        .is_some_and(|class| {
             let class = class.to_ascii_uppercase();
             class.starts_with("PXECLIENT") || class.starts_with("HTTPCLIENT")
         })
-        .unwrap_or(false)
 }
 
 /// Decide what to send back.
 ///
 /// Pure, so the whole matrix of message types and ports is testable without a
 /// socket. `answer` is `None` when policy decided to stay quiet.
+#[must_use]
 pub fn build_reply(
     request: &DhcpPacket,
     source: SocketAddr,
@@ -232,7 +232,7 @@ pub fn build_reply(
         }
         // Port 4011 is the boot server port: everything arriving here is a
         // request for a boot file.
-        (_, Some(MessageType::Request) | Some(MessageType::Inform)) => MessageType::Ack,
+        (_, Some(MessageType::Request | MessageType::Inform)) => MessageType::Ack,
         (_, _) => return Disposition::NotOurs("not a boot server request"),
     };
 
@@ -454,7 +454,7 @@ impl BoundProxy {
 
     pub async fn serve(self) -> std::io::Result<()> {
         tracing::info!(
-            address = %self.main.local_addr().map(|a| a.to_string()).unwrap_or_default(),
+            address = %self.main.local_addr().map_or_default(|a| a.to_string()),
             boot_server_port = self.boot.is_some(),
             server_ip = %self.server.settings.server_ip,
             "proxy DHCP listening — offering boot information, never addresses"

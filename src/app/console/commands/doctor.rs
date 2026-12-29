@@ -21,7 +21,11 @@ use rainier_framework::prelude::*;
 
 use super::ipxe;
 use crate::app::services::RuleStore;
-use crate::config::keys::*;
+use crate::config::keys::{
+    PXE_API_TOKEN, PXE_DHCP_BIND, PXE_DHCP_BOOT_SERVER_PORT, PXE_DHCP_ENABLED, PXE_HTTP_BASE,
+    PXE_SERVER_IP, PXE_SMB_BIND, PXE_SMB_ENABLED, PXE_SMB_PASSWORD, PXE_SMB_PORT, PXE_SMB_SHARES,
+    PXE_SMB_USER, PXE_TFTP_ENABLED, PXE_TFTP_PORT, PXE_TFTP_ROOT,
+};
 use crate::pxe::policy::{default_bootloader, BOOT_PATH};
 use crate::pxe::profile::ProfileKind;
 
@@ -33,7 +37,7 @@ enum Verdict {
 }
 
 impl Verdict {
-    fn marker(&self) -> &'static str {
+    fn marker(self) -> &'static str {
         match self {
             Verdict::Ok => "ok  ",
             Verdict::Warn => "warn",
@@ -150,8 +154,7 @@ impl Command for DoctorCommand {
                     rules.source(),
                     store
                         .revision()
-                        .map(|r| format!(", revision {r}"))
-                        .unwrap_or_default()
+                        .map_or_default(|r| format!(", revision {r}"))
                 ),
             ),
         }
@@ -355,7 +358,7 @@ impl Command for DoctorCommand {
 
             match ipxe::check_base(info.embed_base(), &base) {
                 ipxe::BaseCheck::Matches => {
-                    report.ok(format!("the {} iPXE build comes back to {base}", build.arch), placement)
+                    report.ok(format!("the {} iPXE build comes back to {base}", build.arch), placement);
                 }
                 ipxe::BaseCheck::Discovers => report.ok(
                     format!("the {} iPXE build finds the server through DHCP", build.arch),
@@ -412,10 +415,7 @@ impl Command for DoctorCommand {
                                     dir.display()
                                 ),
                             );
-                        } else if std::fs::read_dir(&dir)
-                            .map(|mut d| d.next().is_none())
-                            .unwrap_or(true)
-                        {
+                        } else if std::fs::read_dir(&dir).map_or(true, |mut d| d.next().is_none()) {
                             report.warn(
                                 format!("SMB share `{}` is empty", share.name),
                                 format!(

@@ -30,19 +30,23 @@ impl Glob {
         Self { source, lowered }
     }
 
+    #[must_use]
     pub fn as_str(&self) -> &str {
         &self.source
     }
 
     /// Whether this pattern contains no wildcards, i.e. is a plain equality.
+    #[must_use]
     pub fn is_literal(&self) -> bool {
         !self.source.contains(['*', '?'])
     }
 
+    #[must_use]
     pub fn matches(&self, text: &str) -> bool {
         glob_match(&self.lowered, &text.to_lowercase())
     }
 
+    #[must_use]
     pub fn matches_option(&self, text: Option<&str>) -> bool {
         text.is_some_and(|text| self.matches(text))
     }
@@ -123,7 +127,7 @@ fn glob_match(pattern: &str, text: &str) -> bool {
 ///
 /// Both families, because the admin interface is reached over whichever one
 /// the operator's browser picked and a rule matching `::1` should work in a
-/// test. DHCP itself is v4 here — DHCPv6 network boot is a different protocol
+/// test. DHCP itself is v4 here — `DHCPv6` network boot is a different protocol
 /// and this server does not speak it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cidr {
@@ -148,6 +152,7 @@ impl Cidr {
         })
     }
 
+    #[must_use]
     pub fn contains(&self, address: IpAddr) -> bool {
         match (self.network, address) {
             (IpAddr::V4(_), IpAddr::V4(_)) | (IpAddr::V6(_), IpAddr::V6(_)) => {
@@ -160,10 +165,12 @@ impl Cidr {
         }
     }
 
+    #[must_use]
     pub fn contains_v4(&self, address: Ipv4Addr) -> bool {
         self.contains(IpAddr::V4(address))
     }
 
+    #[must_use]
     pub fn prefix(&self) -> u8 {
         self.prefix
     }
@@ -214,25 +221,22 @@ impl FromStr for Cidr {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let s = s.trim();
-        match s.split_once('/') {
-            Some((address, prefix)) => {
-                let address: IpAddr = address
-                    .parse()
-                    .map_err(|_| CidrParseError(format!("`{address}` is not an IP address")))?;
-                let prefix: u8 = prefix
-                    .parse()
-                    .map_err(|_| CidrParseError(format!("`{prefix}` is not a prefix length")))?;
-                Cidr::new(address, prefix)
-            }
+        if let Some((address, prefix)) = s.split_once('/') {
+            let address: IpAddr = address
+                .parse()
+                .map_err(|_| CidrParseError(format!("`{address}` is not an IP address")))?;
+            let prefix: u8 = prefix
+                .parse()
+                .map_err(|_| CidrParseError(format!("`{prefix}` is not a prefix length")))?;
+            Cidr::new(address, prefix)
+        } else {
             // A bare address is a host route, which is what somebody writing
             // one address in a list means.
-            None => {
-                let address: IpAddr = s.parse().map_err(|_| {
-                    CidrParseError(format!("`{s}` is not an IP address or CIDR block"))
-                })?;
-                let prefix = if address.is_ipv4() { 32 } else { 128 };
-                Cidr::new(address, prefix)
-            }
+            let address: IpAddr = s
+                .parse()
+                .map_err(|_| CidrParseError(format!("`{s}` is not an IP address or CIDR block")))?;
+            let prefix = if address.is_ipv4() { 32 } else { 128 };
+            Cidr::new(address, prefix)
         }
     }
 }

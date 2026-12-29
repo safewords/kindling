@@ -113,6 +113,7 @@ impl EditMeta {
         }
     }
 
+    #[must_use]
     pub fn based_on(mut self, revision: Option<u64>) -> Self {
         self.base_revision = revision;
         self
@@ -151,6 +152,7 @@ impl std::fmt::Debug for RuleStore {
 impl RuleStore {
     /// A store backed by the database. Empty until [`load`](Self::load) runs,
     /// which the provider does at boot.
+    #[must_use]
     pub fn database(repository: Arc<PolicyRepository>) -> Self {
         Self {
             repository: Some(repository),
@@ -163,6 +165,7 @@ impl RuleStore {
     }
 
     /// A store with no database behind it, for tests and dry runs.
+    #[must_use]
     pub fn fixed(rules: RuleSet) -> Self {
         Self {
             repository: None,
@@ -175,6 +178,7 @@ impl RuleStore {
     }
 
     /// Announce every load and every change on this feed.
+    #[must_use]
     pub fn with_live(mut self, live: LiveFeed) -> Self {
         self.live = live;
         self
@@ -189,19 +193,27 @@ impl RuleStore {
         // A panic in a decision must not take the boot server down with it for
         // good. Recovering the value is right here: the data behind the lock
         // is an immutable `Arc` that no partial write can have corrupted.
-        Arc::clone(&self.current.read().unwrap_or_else(|p| p.into_inner()))
+        Arc::clone(
+            &self
+                .current
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
     }
 
     /// The revision the running policy is, if it has one.
     pub fn revision(&self) -> Option<u64> {
-        *self.revision.read().unwrap_or_else(|p| p.into_inner())
+        *self
+            .revision
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// The last load failure, if what is stored is not what is running.
     pub fn last_error(&self) -> Option<(DateTime<Utc>, String)> {
         self.last_error
             .read()
-            .unwrap_or_else(|p| p.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 
@@ -210,9 +222,18 @@ impl RuleStore {
     }
 
     fn swap(&self, rules: Arc<RuleSet>, revision: Option<u64>) {
-        *self.current.write().unwrap_or_else(|p| p.into_inner()) = rules;
-        *self.revision.write().unwrap_or_else(|p| p.into_inner()) = revision;
-        *self.last_error.write().unwrap_or_else(|p| p.into_inner()) = None;
+        *self
+            .current
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = rules;
+        *self
+            .revision
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = revision;
+        *self
+            .last_error
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 
     fn repository_or_refuse(&self) -> Result<&Arc<PolicyRepository>, EditError> {
@@ -340,7 +361,10 @@ impl RuleStore {
                     error = %e,
                     "the stored policy did not load; the policy already running is unchanged"
                 );
-                *self.last_error.write().unwrap_or_else(|p| p.into_inner()) =
+                *self
+                    .last_error
+                    .write()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
                     Some((Utc::now(), e.to_string()));
                 self.live
                     .publish(|| LiveUpdate::policy_failed(e.to_string()));
@@ -370,8 +394,7 @@ impl RuleStore {
                         "the policy changed since you loaded it (you had revision {base}, it is \
                          now {}). Reload to see the other change, then make yours again.",
                         self.revision()
-                            .map(|r| r.to_string())
-                            .unwrap_or_else(|| "none".into())
+                            .map_or_else(|| "none".into(), |r| r.to_string())
                     )],
                 });
             }

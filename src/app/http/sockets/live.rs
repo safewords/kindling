@@ -111,7 +111,7 @@ impl LiveSocket {
         // The map holds handles, not state a panic could leave half-written.
         self.connections
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn is_the_token(&self, message: &Message) -> bool {

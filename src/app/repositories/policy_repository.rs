@@ -39,6 +39,7 @@ pub struct PolicyRepository {
 }
 
 impl PolicyRepository {
+    #[must_use]
     pub fn new(database: Database) -> Self {
         Self {
             rules: EntityRepository::new(database.clone()),
@@ -203,8 +204,7 @@ impl PolicyRepository {
                     .settings
                     .default_profile
                     .clone()
-                    .map(serde_json::Value::String)
-                    .unwrap_or(serde_json::Value::Null),
+                    .map_or(serde_json::Value::Null, serde_json::Value::String),
             ),
             (
                 TIMEZONE_OFFSET,

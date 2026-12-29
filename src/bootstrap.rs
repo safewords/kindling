@@ -37,6 +37,7 @@ pub async fn boot(mode: Mode) -> Result<Arc<Application>> {
 /// exported, because either would make the suite pass or fail depending on the
 /// machine it ran on. `APP_ENV` is said out loud because unset means
 /// *production*, which several checks reasonably refuse to guess in.
+#[must_use]
 pub fn environment(mode: Mode) -> Env {
     match mode {
         // `main` has already read `kindling.toml` into the process
@@ -98,7 +99,7 @@ pub async fn boot_with(mode: Mode, env: Env) -> Result<Arc<Application>> {
             if let Err(e) = config::configure(c, &env) {
                 *configuration_error
                     .lock()
-                    .unwrap_or_else(|p| p.into_inner()) = Some(e);
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(e);
             }
 
             // Said here rather than left to `APP_ENV`, because unset means
@@ -144,7 +145,11 @@ pub async fn boot_with(mode: Mode, env: Env) -> Result<Arc<Application>> {
         .boot()
         .await?;
 
-    if let Some(e) = carried.lock().unwrap_or_else(|p| p.into_inner()).take() {
+    if let Some(e) = carried
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+    {
         return Err(e);
     }
 

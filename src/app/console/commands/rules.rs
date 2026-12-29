@@ -134,8 +134,7 @@ fn show(store: &RuleStore) {
         rules.source(),
         store
             .revision()
-            .map(|r| format!(", revision {r}"))
-            .unwrap_or_default(),
+            .map_or_default(|r| format!(", revision {r}")),
         rules.loaded_at().format("%Y-%m-%d %H:%M:%S UTC")
     );
 
@@ -216,6 +215,7 @@ fn show(store: &RuleStore) {
 }
 
 /// What a rule does, in a table cell.
+#[must_use]
 pub fn describe_actions(rule: &crate::pxe::rules::Rule) -> String {
     let mut does = Vec::new();
     if let Some(profile) = &rule.profile {

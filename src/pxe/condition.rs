@@ -28,7 +28,7 @@
 //! machine at the moment it asks.
 //!
 //! The older flat form — `{ vendor = ["Dell"], known = false }`, one key per
-//! fact, ANDed — is still accepted and converted on the way in, so a policy
+//! fact, `ANDed` — is still accepted and converted on the way in, so a policy
 //! file written for an earlier release imports without being rewritten.
 
 use std::collections::BTreeMap;
@@ -84,10 +84,12 @@ impl Default for Condition {
 
 impl Condition {
     /// Matches every machine.
+    #[must_use]
     pub fn always() -> Self {
         Condition::All { all: Vec::new() }
     }
 
+    #[must_use]
     pub fn test(fact: &str, op: &str, value: Value) -> Self {
         Condition::Test(Test {
             fact: fact.to_string(),
@@ -103,6 +105,7 @@ impl Condition {
     }
 
     /// The facts this condition asks about, in the order it asks, each once.
+    #[must_use]
     pub fn facts(&self) -> Vec<String> {
         let mut out = Vec::new();
         self.collect_facts(&mut out);
@@ -112,7 +115,9 @@ impl Condition {
     fn collect_facts(&self, out: &mut Vec<String>) {
         match self {
             Condition::All { all: children } | Condition::Any { any: children } => {
-                children.iter().for_each(|child| child.collect_facts(out))
+                for child in children {
+                    child.collect_facts(out);
+                }
             }
             Condition::Not { not } => not.collect_facts(out),
             Condition::Test(test) => {
@@ -230,6 +235,7 @@ pub enum FactType {
 impl FactType {
     /// The operators this type takes, in the order an editor should offer
     /// them — the everyday one first.
+    #[must_use]
     pub fn operators(self) -> &'static [&'static str] {
         match self {
             FactType::Text => &[
@@ -376,6 +382,7 @@ pub const FACTS: &[FactSpec] = &[
     },
 ];
 
+#[must_use]
 pub fn fact(name: &str) -> Option<&'static FactSpec> {
     FACTS.iter().find(|spec| spec.name == name)
 }
@@ -426,6 +433,7 @@ pub const OPERATORS: &[(&str, &str, &str)] = &[
 ];
 
 /// The registry, for the web UI.
+#[must_use]
 pub fn schema() -> Value {
     let operators: BTreeMap<&str, Value> = OPERATORS
         .iter()
@@ -503,7 +511,7 @@ enum Matcher {
 
 impl Condition {
     /// Compile, or say everything that is wrong with it. `at` names where the
-    /// condition lives — `rule \`x\` when` — so a problem says where to look.
+    /// condition lives — ``rule `x` when`` — so a problem says where to look.
     pub fn compile(&self, at: &str) -> Result<Compiled, Vec<String>> {
         let mut problems = Vec::new();
         let node = compile_node(self, at, &mut problems);
@@ -582,14 +590,7 @@ fn compile_test(test: &Test) -> Result<Leaf, String> {
         )
     })?;
 
-    if spec.keyed
-        && test
-            .key
-            .as_deref()
-            .map(str::trim)
-            .unwrap_or_default()
-            .is_empty()
-    {
+    if spec.keyed && test.key.as_deref().map_or_default(str::trim).is_empty() {
         return Err(format!("`{}` needs a `key` naming which one", spec.name));
     }
     if !spec.keyed && test.key.is_some() {
@@ -765,8 +766,7 @@ fn compile_test(test: &Test) -> Result<Leaf, String> {
     let op_label = OPERATORS
         .iter()
         .find(|(n, ..)| *n == op)
-        .map(|(_, l, _)| *l)
-        .unwrap_or(op);
+        .map_or(op, |(_, l, _)| *l);
     let described = if takes_value(op) {
         format!("{label} {op_label} {}", show_value(value))
     } else {
@@ -895,6 +895,7 @@ pub struct Mismatch {
 }
 
 impl Compiled {
+    #[must_use]
     pub fn matches(&self, scope: &Scope<'_>) -> bool {
         self.mismatch(scope).is_none()
     }
@@ -902,10 +903,12 @@ impl Compiled {
     /// `None` when the condition holds; otherwise the **first** test that
     /// kept it from holding. The name is the point: "did not match" is useless
     /// to somebody staring at a machine that booted the wrong thing.
+    #[must_use]
     pub fn mismatch(&self, scope: &Scope<'_>) -> Option<Mismatch> {
         node_mismatch(&self.0, scope)
     }
 
+    #[must_use]
     pub fn describe(&self) -> String {
         describe_node(&self.0)
     }
@@ -959,10 +962,9 @@ fn node_mismatch(node: &Node, scope: &Scope<'_>) -> Option<Mismatch> {
 fn first_field(node: &Node) -> String {
     match node {
         Node::Leaf(leaf) => leaf.fact.name.to_string(),
-        Node::All(children) | Node::Any(children) => children
-            .first()
-            .map(first_field)
-            .unwrap_or_else(|| "group".into()),
+        Node::All(children) | Node::Any(children) => {
+            children.first().map_or_else(|| "group".into(), first_field)
+        }
         Node::Not(inner, _) => first_field(inner),
     }
 }
@@ -1133,9 +1135,10 @@ impl fmt::Display for Condition {
 // ---------------------------------------------------------------------------
 
 impl Match {
-    /// The flat form as a tree: each key a test, all of them ANDed, in the
+    /// The flat form as a tree: each key a test, all of them `ANDed`, in the
     /// order the old matcher checked them — so the first mismatch a trace
     /// reports is the one it always reported.
+    #[must_use]
     pub fn into_condition(self) -> Condition {
         let mut all = Vec::new();
         let list =
@@ -1149,7 +1152,12 @@ impl Match {
             all.push(Condition::test(
                 "oui",
                 "in",
-                list(self.oui.iter().map(|o| o.to_string()).collect()),
+                list(
+                    self.oui
+                        .iter()
+                        .map(std::string::ToString::to_string)
+                        .collect(),
+                ),
             ));
         }
         if !self.vendor.is_empty() {
@@ -1183,7 +1191,12 @@ impl Match {
             all.push(Condition::test(
                 "network",
                 "in_subnet",
-                list(self.subnet.iter().map(|c| c.to_string()).collect()),
+                list(
+                    self.subnet
+                        .iter()
+                        .map(std::string::ToString::to_string)
+                        .collect(),
+                ),
             ));
         }
         if !self.tag.is_empty() {

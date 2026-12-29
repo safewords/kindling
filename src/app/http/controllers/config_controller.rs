@@ -17,7 +17,10 @@ use serde::Deserialize;
 use crate::app::http::controllers::boot_controller::resolve;
 use crate::app::services::settings_file::{SettingsError, CATALOGUE};
 use crate::app::services::{LiveFeed, LiveUpdate, SettingsFile};
-use crate::config::keys::*;
+use crate::config::keys::{
+    PXE_API_TOKEN, PXE_DHCP_ENABLED, PXE_HTTP_BASE, PXE_LOOP_THRESHOLD, PXE_LOOP_WINDOW_SECS,
+    PXE_SERVER_IP, PXE_TFTP_ENABLED, PXE_TFTP_PORT, PXE_TFTP_ROOT,
+};
 
 /// `GET /api/config` — the catalogue, the file, and what is running now.
 pub async fn show() -> Result<Response> {
@@ -51,8 +54,7 @@ pub async fn show() -> Result<Response> {
             "loop_threshold": settings.get_or(PXE_LOOP_THRESHOLD, 0usize),
             "loop_window_secs": settings.get_or(PXE_LOOP_WINDOW_SECS, 0u64),
             "boot_verify_source": resolve::<crate::app::services::BootService>()
-                .map(|service| service.verifies_source())
-                .unwrap_or(false),
+                .is_ok_and(|service| service.verifies_source()),
             "api_token_set": !settings.get_or(PXE_API_TOKEN, String::new()).trim().is_empty(),
         },
         "note": "Configuration is read at startup. Saving here writes the file; the server \

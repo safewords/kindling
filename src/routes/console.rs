@@ -8,6 +8,7 @@ use crate::app::console::commands::{
     ProfileCommand, RuleCommand, RulesCommand, ServeCommand, TagCommand, TestCommand,
 };
 
+#[must_use]
 pub fn commands() -> Console {
     rainier_framework::console("pxe")
         .register(ServeCommand)

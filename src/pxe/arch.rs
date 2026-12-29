@@ -32,6 +32,7 @@ pub enum Firmware {
 }
 
 impl Firmware {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             Firmware::Bios => "bios",
@@ -69,6 +70,7 @@ pub enum Family {
 }
 
 impl Family {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             Family::X86 => "x86",
@@ -457,20 +459,23 @@ impl ClientArch {
     pub const ARM64_UEFI: ClientArch = ClientArch(11);
     pub const X64_UEFI_HTTP: ClientArch = ClientArch(16);
 
+    #[must_use]
     pub const fn from_code(code: u16) -> Self {
         Self(code)
     }
 
+    #[must_use]
     pub const fn code(&self) -> u16 {
         self.0
     }
 
-    fn entry(&self) -> Option<&'static Entry> {
+    fn entry(self) -> Option<&'static Entry> {
         REGISTRY.iter().find(|entry| entry.code == self.0)
     }
 
     /// The name a rule file uses. An unregistered architecture gets
     /// `arch-<code>`, which is still matchable — nothing is silently lost.
+    #[must_use]
     pub fn label(&self) -> String {
         self.entry().map_or_else(
             || format!("arch-{}", self.0),
@@ -478,6 +483,7 @@ impl ClientArch {
         )
     }
 
+    #[must_use]
     pub fn description(&self) -> String {
         self.entry().map_or_else(
             || format!("unregistered architecture {}", self.0),
@@ -485,24 +491,29 @@ impl ClientArch {
         )
     }
 
+    #[must_use]
     pub fn family(&self) -> Family {
         self.entry().map_or(Family::Unknown, |entry| entry.family)
     }
 
+    #[must_use]
     pub fn firmware(&self) -> Firmware {
         self.entry()
             .map_or(Firmware::Unknown, |entry| entry.firmware)
     }
 
     /// Whether this firmware fetches its boot file over HTTP.
+    #[must_use]
     pub fn is_http_boot(&self) -> bool {
         self.entry().is_some_and(|entry| entry.http)
     }
 
+    #[must_use]
     pub fn is_uefi(&self) -> bool {
         self.firmware() == Firmware::Uefi
     }
 
+    #[must_use]
     pub fn is_known(&self) -> bool {
         self.entry().is_some()
     }
@@ -512,6 +523,7 @@ impl ClientArch {
     /// A label, a family, a firmware or a bare number: all four are things
     /// people write, and refusing three of them would only mean a rule that
     /// silently never fires.
+    #[must_use]
     pub fn matches_name(&self, name: &str) -> bool {
         let name = name.trim().to_ascii_lowercase();
         if name.is_empty() {
@@ -534,6 +546,7 @@ impl ClientArch {
     }
 
     /// Every label in the registry, for `--help` output and error messages.
+    #[must_use]
     pub fn known_labels() -> Vec<&'static str> {
         let mut labels: Vec<&'static str> = REGISTRY.iter().map(|entry| entry.label).collect();
         labels.dedup();
@@ -560,6 +573,7 @@ impl<'de> Deserialize<'de> for ClientArch {
 }
 
 /// Parse an architecture from something a human typed: a label or a number.
+#[must_use]
 pub fn parse_arch(input: &str) -> Option<ClientArch> {
     let input = input.trim().to_ascii_lowercase();
     if let Ok(code) = input.parse::<u16>() {
