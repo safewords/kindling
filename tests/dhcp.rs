@@ -66,7 +66,7 @@ impl BootPolicy for Policy {
 
 fn settings() -> ServerSettings {
     ServerSettings {
-        server_ip: Ipv4Addr::new(127, 0, 0, 1),
+        server_ip: Ipv4Addr::LOCALHOST,
         http_base: "http://127.0.0.1:8080".into(),
         description: "kindling netboot".into(),
     }

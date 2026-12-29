@@ -133,6 +133,7 @@ pub const KEYS: &[Key] = &[
 ];
 
 /// The key a setting is written under, if the file can hold it.
+#[must_use]
 pub fn key_for_variable(variable: &str) -> Option<&'static Key> {
     KEYS.iter().find(|key| key.variable == variable)
 }
@@ -174,6 +175,7 @@ impl std::fmt::Display for FileError {
 impl std::error::Error for FileError {}
 
 /// The message for a policy table, shared with the configuration editor.
+#[must_use]
 pub fn policy_refusal(name: &str) -> String {
     format!(
         "`{name}` is boot policy, and the boot policy is not read from files: it lives in the \
@@ -286,8 +288,7 @@ fn render(key: &Key, value: &toml::Value) -> Result<String, String> {
 pub fn path() -> PathBuf {
     std::env::var_os(PATH_VARIABLE)
         .filter(|p| !p.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(DEFAULT_PATH))
+        .map_or_else(|| PathBuf::from(DEFAULT_PATH), PathBuf::from)
 }
 
 /// Read a file into the layer the configuration sections read, under the
@@ -324,6 +325,7 @@ pub fn load(path: &Path) -> Result<Env, FileError> {
 /// comment at the end rather than dropped, so nothing disappears without a
 /// trace. `PXE_RULES_PATH` is not carried over: it named a policy file, and
 /// there are none any more.
+#[must_use]
 pub fn from_dotenv(text: &str) -> String {
     let env = Env::parse(text).isolated();
     let mut sections: BTreeMap<&str, Vec<(&str, String)>> = BTreeMap::new();

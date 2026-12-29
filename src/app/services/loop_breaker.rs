@@ -35,6 +35,7 @@ pub enum LoopState {
 }
 
 impl LoopState {
+    #[must_use]
     pub fn is_looping(&self) -> bool {
         matches!(self, LoopState::Looping { .. })
     }
@@ -74,6 +75,7 @@ impl Default for LoopBreaker {
 }
 
 impl LoopBreaker {
+    #[must_use]
     pub fn new(window: Duration, threshold: usize, capacity: usize) -> Self {
         Self {
             window,
@@ -174,7 +176,7 @@ impl LoopBreaker {
         // invariant would not be.
         self.seen
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -258,7 +260,7 @@ mod tests {
                 machine,
                 "ipxe.efi",
                 lap,
-                start + Duration::from_secs(lap as u64 * 5),
+                start + Duration::from_secs(u64::from(lap) * 5),
             );
         }
         breaker.progressed(machine);
@@ -283,7 +285,7 @@ mod tests {
                 machine,
                 "ipxe.efi",
                 lap,
-                start + Duration::from_secs(lap as u64 * 5),
+                start + Duration::from_secs(u64::from(lap) * 5),
             );
         }
 
@@ -301,7 +303,7 @@ mod tests {
         let fine = mac("52:54:00:11:22:33");
 
         for lap in 0..4 {
-            let at = start + Duration::from_secs(lap as u64 * 5);
+            let at = start + Duration::from_secs(u64::from(lap) * 5);
             breaker.offer(looping, "ipxe.efi", lap, at);
             assert_eq!(breaker.offer(fine, "ipxe.efi", 7, at), LoopState::Fine);
         }
@@ -365,7 +367,7 @@ mod tests {
                 machine,
                 "ipxe.efi",
                 lap,
-                start + Duration::from_secs(lap as u64),
+                start + Duration::from_secs(u64::from(lap)),
             );
         }
         breaker.forget(machine);

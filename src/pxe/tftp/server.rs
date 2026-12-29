@@ -132,6 +132,7 @@ impl TftpServer {
     }
 
     /// Whether `name` is answered from memory.
+    #[must_use]
     pub fn is_generated(&self, name: &str) -> bool {
         self.generated.contains_key(&generated_key(name))
     }
@@ -142,6 +143,7 @@ impl TftpServer {
         self
     }
 
+    #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -255,9 +257,7 @@ impl TftpServer {
 
         let shown_path = || match &source {
             Ok(Source::Memory(_)) => "(generated)".to_string(),
-            _ => resolve(&self.root, &filename)
-                .map(|p| p.display().to_string())
-                .unwrap_or_default(),
+            _ => resolve(&self.root, &filename).map_or_default(|p| p.display().to_string()),
         };
         let path_for_log = shown_path();
 
@@ -339,7 +339,7 @@ impl TftpServer {
         // final *empty* block, because "short block" is how TFTP says "that
         // was the last one". This is the integer division that gets that
         // right for every length including zero.
-        let total_blocks = size / block_size as u64 + 1;
+        let total_blocks = size / u64::from(block_size) + 1;
 
         let mut base: u64 = 0; // the first block not yet acknowledged
         let mut sent: u64 = 0; // the first block not yet sent
@@ -347,7 +347,7 @@ impl TftpServer {
         let mut buffer = vec![0u8; block_size as usize];
 
         while base < total_blocks {
-            while sent < total_blocks && sent - base < window_size as u64 {
+            while sent < total_blocks && sent - base < u64::from(window_size) {
                 let payload = source
                     .block(sent, block_size, &mut buffer)
                     .await
@@ -361,17 +361,14 @@ impl TftpServer {
 
             match recv_packet(&socket, timeout).await {
                 Ok(Some(Packet::Ack { block })) => {
-                    match acknowledged_index(block, base, sent) {
-                        Some(index) => {
-                            base = index + 1;
-                            retries = 0;
-                        }
-                        // An acknowledgement for something outside the window
-                        // is a duplicate of one already handled. Ignoring it
-                        // is what stops the "Sorcerer's Apprentice" bug, where
-                        // each side answers the other's retransmission
-                        // forever.
-                        None => continue,
+                    // An acknowledgement for something outside the window
+                    // is a duplicate of one already handled. Ignoring it
+                    // is what stops the "Sorcerer's Apprentice" bug, where
+                    // each side answers the other's retransmission
+                    // forever.
+                    if let Some(index) = acknowledged_index(block, base, sent) {
+                        base = index + 1;
+                        retries = 0;
                     }
                 }
                 Ok(Some(Packet::Error { code, message })) => {
@@ -379,7 +376,7 @@ impl TftpServer {
                         "the client sent error {code}: {message}"
                     )))
                 }
-                Ok(Some(_)) | Ok(None) => continue,
+                Ok(Some(_) | None) => {}
                 Err(TransferError::Timeout) => {
                     retries += 1;
                     if retries > self.limits.retries {
@@ -418,7 +415,7 @@ impl TftpServer {
 
         let block_size = match request.option_u64("blksize") {
             Some(asked) => {
-                let granted_size = (asked.clamp(8, self.limits.max_block_size as u64)) as u16;
+                let granted_size = (asked.clamp(8, u64::from(self.limits.max_block_size))) as u16;
                 granted.insert("blksize".to_string(), granted_size.to_string());
                 granted_size
             }
@@ -442,7 +439,8 @@ impl TftpServer {
 
         let window_size = match request.option_u64("windowsize") {
             Some(asked) => {
-                let granted_window = (asked.clamp(1, self.limits.max_window_size as u64)) as u16;
+                let granted_window =
+                    (asked.clamp(1, u64::from(self.limits.max_window_size))) as u16;
                 granted.insert("windowsize".to_string(), granted_window.to_string());
                 granted_window
             }
@@ -499,7 +497,10 @@ impl Admission {
             .try_acquire_owned()
             .map_err(|_| Refused::ServerFull)?;
 
-        let mut clients = self.clients.lock().unwrap_or_else(|e| e.into_inner());
+        let mut clients = self
+            .clients
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let held = clients.entry(client).or_insert(0);
         if *held >= self.per_client {
             return Err(Refused::ClientFull);
@@ -516,7 +517,10 @@ impl Admission {
 
 impl Drop for Admitted {
     fn drop(&mut self) {
-        let mut clients = self.clients.lock().unwrap_or_else(|e| e.into_inner());
+        let mut clients = self
+            .clients
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(held) = clients.get_mut(&self.client) {
             *held -= 1;
             if *held == 0 {
@@ -535,7 +539,7 @@ impl Bound {
 
     pub async fn serve(self) -> std::io::Result<()> {
         tracing::info!(
-            address = %self.socket.local_addr().map(|a| a.to_string()).unwrap_or_default(),
+            address = %self.socket.local_addr().map_or_default(|a| a.to_string()),
             root = %self.server.root.display(),
             "TFTP listening (read-only)"
         );
@@ -638,7 +642,7 @@ impl Source {
         block_size: u16,
         buffer: &'a mut [u8],
     ) -> std::io::Result<&'a [u8]> {
-        let offset = index * block_size as u64;
+        let offset = index * u64::from(block_size);
         match self {
             Source::File(file) => {
                 file.seek(std::io::SeekFrom::Start(offset)).await?;
@@ -688,8 +692,7 @@ async fn wait_for_ack(
     for _ in 0..=retries {
         match recv_packet(socket, timeout).await {
             Ok(Some(Packet::Ack { block: acked })) if acked == block => return Ok(()),
-            Ok(_) => continue,
-            Err(TransferError::Timeout) => continue,
+            Ok(_) | Err(TransferError::Timeout) => {}
             Err(e) => return Err(e),
         }
     }
@@ -719,6 +722,7 @@ fn bind_any(peer: SocketAddr) -> SocketAddr {
 /// kept, and a component beginning with `.` — which covers `..`, `.git` and
 /// every dotfile — ends the walk. The caller still gets a path that may not
 /// exist; that is the next check, and it is a different answer.
+#[must_use]
 pub fn resolve(root: &Path, filename: &str) -> Option<PathBuf> {
     let filename = packet::normalise_filename(filename);
     if filename.is_empty() {

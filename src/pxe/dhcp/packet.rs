@@ -45,11 +45,11 @@ impl Op {
         }
     }
 
-    fn as_byte(&self) -> u8 {
+    fn as_byte(self) -> u8 {
         match self {
             Op::Request => 1,
             Op::Reply => 2,
-            Op::Other(byte) => *byte,
+            Op::Other(byte) => byte,
         }
     }
 }
@@ -69,6 +69,7 @@ pub enum MessageType {
 }
 
 impl MessageType {
+    #[must_use]
     pub fn from_byte(byte: u8) -> Self {
         match byte {
             1 => MessageType::Discover,
@@ -83,7 +84,8 @@ impl MessageType {
         }
     }
 
-    pub fn as_byte(&self) -> u8 {
+    #[must_use]
+    pub fn as_byte(self) -> u8 {
         match self {
             MessageType::Discover => 1,
             MessageType::Offer => 2,
@@ -93,10 +95,11 @@ impl MessageType {
             MessageType::Nak => 6,
             MessageType::Release => 7,
             MessageType::Inform => 8,
-            MessageType::Other(byte) => *byte,
+            MessageType::Other(byte) => byte,
         }
     }
 
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             MessageType::Discover => "DISCOVER",
@@ -243,6 +246,7 @@ impl DhcpPacket {
         joined
     }
 
+    #[must_use]
     pub fn option_string(&self, code: u8) -> Option<String> {
         self.option(code).map(|bytes| options::to_string(&bytes))
     }
@@ -254,6 +258,7 @@ impl DhcpPacket {
     }
 
     /// The client's hardware address: `hlen` bytes of `chaddr`.
+    #[must_use]
     pub fn client_mac(&self) -> Option<crate::pxe::mac::MacAddr> {
         if self.htype == 1 && self.hlen == 6 {
             crate::pxe::mac::MacAddr::from_bytes(&self.chaddr[..6])
@@ -268,6 +273,7 @@ impl DhcpPacket {
         }
     }
 
+    #[must_use]
     pub fn wants_broadcast(&self) -> bool {
         self.flags & 0x8000 != 0
     }
@@ -275,16 +281,19 @@ impl DhcpPacket {
     /// What the client said it can receive (option 57), clamped to something
     /// sane. A client asking for 64KB gets 1500-ish anyway because that is
     /// what fits in a frame without fragmenting.
+    #[must_use]
     pub fn max_message_size(&self) -> usize {
         self.option(code::MAX_MESSAGE_SIZE)
             .filter(|value| value.len() >= 2)
-            .map(|value| u16::from_be_bytes([value[0], value[1]]) as usize)
-            .unwrap_or(DEFAULT_MAX_MESSAGE)
+            .map_or(DEFAULT_MAX_MESSAGE, |value| {
+                u16::from_be_bytes([value[0], value[1]]) as usize
+            })
             .clamp(MIN_LEN, 1472)
     }
 
     /// The options the client asked for (option 55), in its order of
     /// preference.
+    #[must_use]
     pub fn parameter_request_list(&self) -> Vec<u8> {
         self.option(code::PARAMETER_REQUEST_LIST)
             .unwrap_or_default()
@@ -307,6 +316,7 @@ impl DhcpPacket {
     /// Options are written in the order they were set, and anything that does
     /// not fit is dropped rather than truncated — half an option is a packet
     /// the client cannot parse at all, which is worse than a missing one.
+    #[must_use]
     pub fn encode(&self, max: usize) -> Vec<u8> {
         let mut out = Vec::with_capacity(BOOTP_MIN_REPLY.max(256));
         out.push(self.op.as_byte());

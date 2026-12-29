@@ -9,7 +9,6 @@
 // boot is the point of it. Safe because `#[tokio::test]` runs on a
 // current-thread runtime, so the guard never crosses a thread.
 #![allow(clippy::await_holding_lock)]
-
 use std::sync::Arc;
 
 use pxe::app::repositories::{BootEventRepository, HostRepository, PolicyRepository};
@@ -285,7 +284,9 @@ impl Server {
     /// A server nobody set a token on.
     async fn without_a_token() -> Self {
         let app = {
-            let _booting = BOOTING.lock().unwrap_or_else(|e| e.into_inner());
+            let _booting = BOOTING
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut env = pxe::environment(Mode::Testing);
             env.set("PXE_BOOT_VERIFY_SOURCE", "false");
             pxe::boot_with(Mode::Testing, env.isolated())
@@ -303,7 +304,9 @@ impl Server {
     /// limitation of the test.
     async fn with(settings: &[(&str, &str)]) -> Self {
         let app = {
-            let _booting = BOOTING.lock().unwrap_or_else(|e| e.into_inner());
+            let _booting = BOOTING
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut env = pxe::environment(Mode::Testing);
             env.set("PXE_API_TOKEN", TEST_TOKEN);
             for (name, value) in settings {
@@ -1420,12 +1423,11 @@ async fn stalling_after<T>(waits: usize, work: impl std::future::Future<Output =
         }
     })
     .await;
-    match early {
-        Some(done) => done,
-        None => {
-            tokio::time::sleep(std::time::Duration::from_millis(60)).await;
-            work.await
-        }
+    if let Some(done) = early {
+        done
+    } else {
+        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+        work.await
     }
 }
 

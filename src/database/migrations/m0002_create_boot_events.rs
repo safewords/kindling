@@ -2,6 +2,7 @@ use rainier_framework::database::Step;
 
 use crate::app::models::BootEvent;
 
+#[must_use]
 pub fn migration() -> Step {
     Step::create_table::<BootEvent>("0002_create_boot_events")
 }

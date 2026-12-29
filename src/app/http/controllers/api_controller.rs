@@ -354,7 +354,7 @@ pub async fn test(request: Req) -> Result<Response> {
     };
 
     let stage = match subject.stage.as_deref() {
-        Some("firmware") | Some("dhcp") => Stage::Firmware,
+        Some("firmware" | "dhcp") => Stage::Firmware,
         _ => Stage::Ipxe,
     };
 
@@ -531,11 +531,12 @@ pub async fn bulk(request: Req) -> Result<Response> {
                             _ => host.remove_tag(tag.trim()),
                         };
                     }
-                    match changed {
-                        true => hosts.save(&host).await.map(|()| true),
+                    if changed {
+                        hosts.save(&host).await.map(|()| true)
+                    } else {
                         // Nothing to write is still a success: the machine
                         // already carries the tags that were asked for.
-                        false => Ok(true),
+                        Ok(true)
                     }
                 }
                 Ok(None) => Ok(false),

@@ -27,6 +27,7 @@ pub struct HostRepository {
 }
 
 impl HostRepository {
+    #[must_use]
     pub fn new(database: Database) -> Self {
         Self {
             inner: EntityRepository::<Host>::new(database),
@@ -35,6 +36,7 @@ impl HostRepository {
     }
 
     /// Announce every change made here on this feed.
+    #[must_use]
     pub fn with_live(mut self, live: LiveFeed) -> Self {
         self.live = live;
         self
@@ -69,18 +71,15 @@ impl HostRepository {
     /// Deciding it by "was the row created in this call" rather than by a
     /// timestamp comparison is what makes it survive two boots a second apart.
     pub async fn observe(&self, facts: &ClientFacts) -> Result<(Host, bool)> {
-        match self.by_mac(facts.mac).await? {
-            Some(mut host) => {
-                host.observe(facts);
-                self.inner.update(&host).await?;
-                self.announce(&host);
-                Ok((host, true))
-            }
-            None => {
-                let host = self.inner.create(Host::first_sighting(facts)).await?;
-                self.announce(&host);
-                Ok((host, false))
-            }
+        if let Some(mut host) = self.by_mac(facts.mac).await? {
+            host.observe(facts);
+            self.inner.update(&host).await?;
+            self.announce(&host);
+            Ok((host, true))
+        } else {
+            let host = self.inner.create(Host::first_sighting(facts)).await?;
+            self.announce(&host);
+            Ok((host, false))
         }
     }
 

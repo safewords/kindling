@@ -5,6 +5,15 @@ What changed for somebody running kindling. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Rainier is at `9a48cce`, from `48b3752`: a cached read survives its cache
+  being down, a shutdown waits for the requests still being answered, a
+  database, cache or queue password is hidden in every connection error, and
+  TLS runs on aws-lc-rs.
+- Every crate is held to `clippy::pedantic`; the lints that do not apply are
+  allowed in `Cargo.toml`, each with its reason. No change in behaviour.
+
 ### Security
 
 - **A boot script request is checked against the machine's DHCP exchange.**

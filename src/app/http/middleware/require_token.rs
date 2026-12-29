@@ -36,6 +36,7 @@ impl RequireToken {
         }
     }
 
+    #[must_use]
     pub fn is_configured(&self) -> bool {
         self.token.is_some()
     }

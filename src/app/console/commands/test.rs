@@ -72,21 +72,22 @@ impl Command for TestCommand {
         };
 
         let arch = match args.option("arch") {
-            Some(name) => match parse_arch(name) {
-                Some(arch) => arch,
-                None => {
+            Some(name) => {
+                if let Some(arch) = parse_arch(name) {
+                    arch
+                } else {
                     eprintln!(
                         "`{name}` is not an architecture. Try one of:\n  {}",
                         ClientArch::known_labels().join(", ")
                     );
                     return Ok(exit::FAILURE);
                 }
-            },
+            }
             None => ClientArch::X64_UEFI,
         };
 
         let stage = match args.option("stage") {
-            Some("firmware") | Some("dhcp") => Stage::Firmware,
+            Some("firmware" | "dhcp") => Stage::Firmware,
             _ => Stage::Ipxe,
         };
 

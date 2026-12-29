@@ -315,10 +315,10 @@ pub async fn render_profile(request: Req) -> Result<Response> {
         .as_ref()
         .and_then(|h| h.facts(service.ouis()))
         .unwrap_or_else(|| ClientFacts::new(mac, arch, Stage::Ipxe).identified(service.ouis()));
-    let overrides = host
-        .as_ref()
-        .map(|h| h.overrides())
-        .unwrap_or_else(Overrides::default);
+    let overrides = host.as_ref().map_or_else(
+        Overrides::default,
+        crate::app::models::host::Host::overrides,
+    );
     let vars = policy::decide(&rules, &facts, &overrides).evaluation.vars;
 
     // Render against the running profiles plus this one, so a menu being
@@ -362,7 +362,7 @@ pub async fn revisions(request: Req) -> Result<Response> {
     };
     Ok(Response::json(&serde_json::json!({
         "current": store.revision(),
-        "data": list.iter().map(|r| r.as_summary()).collect::<Vec<_>>(),
+        "data": list.iter().map(crate::app::models::policy::PolicyRevision::as_summary).collect::<Vec<_>>(),
     })))
 }
 
@@ -717,7 +717,7 @@ pub async fn restore_revision(request: Req) -> Result<Response> {
 pub async fn templates() -> Result<Response> {
     let list = resolve::<PolicyRepository>()?.templates().await?;
     Ok(Response::json(&serde_json::json!({
-        "data": list.iter().map(|t| t.as_json()).collect::<Vec<_>>(),
+        "data": list.iter().map(crate::app::models::policy::RuleTemplate::as_json).collect::<Vec<_>>(),
     })))
 }
 
@@ -797,32 +797,29 @@ fn put_rule(
         return Err(EditError::invalid("a rule needs a name"));
     }
 
-    match original {
-        Some(original) => {
-            let index = document
-                .rules
-                .iter()
-                .position(|r| r.name == original)
-                .ok_or_else(|| EditError::not_found(format!("no rule is called `{original}`")))?;
-            if rule.name != original && document.rule(&rule.name).is_some() {
-                return Err(EditError::invalid(format!(
-                    "a rule called `{}` already exists; two rules with one name would make the log \
-                     ambiguous",
-                    rule.name
-                )));
-            }
-            document.rules[index] = rule;
+    if let Some(original) = original {
+        let index = document
+            .rules
+            .iter()
+            .position(|r| r.name == original)
+            .ok_or_else(|| EditError::not_found(format!("no rule is called `{original}`")))?;
+        if rule.name != original && document.rule(&rule.name).is_some() {
+            return Err(EditError::invalid(format!(
+                "a rule called `{}` already exists; two rules with one name would make the log \
+                 ambiguous",
+                rule.name
+            )));
         }
-        None => {
-            if document.rule(&rule.name).is_some() {
-                return Err(EditError::invalid(format!(
-                    "a rule called `{}` already exists; two rules with one name would make the log \
-                     ambiguous",
-                    rule.name
-                )));
-            }
-            document.rules.push(rule);
+        document.rules[index] = rule;
+    } else {
+        if document.rule(&rule.name).is_some() {
+            return Err(EditError::invalid(format!(
+                "a rule called `{}` already exists; two rules with one name would make the log \
+                 ambiguous",
+                rule.name
+            )));
         }
+        document.rules.push(rule);
     }
     Ok(())
 }

@@ -12,6 +12,7 @@ pub mod m0006_create_policy_settings;
 pub mod m0007_create_policy_revisions;
 pub mod m0008_create_rule_templates;
 
+#[must_use]
 pub fn all() -> Migrator {
     Migrator::new()
         .add(m0001_create_hosts::migration())

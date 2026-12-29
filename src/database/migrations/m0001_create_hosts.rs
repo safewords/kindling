@@ -2,6 +2,7 @@ use rainier_framework::database::Step;
 
 use crate::app::models::Host;
 
+#[must_use]
 pub fn migration() -> Step {
     Step::create_table::<Host>("0001_create_hosts")
 }

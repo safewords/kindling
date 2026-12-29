@@ -138,9 +138,10 @@ impl Command for PinCommand {
         let once = args.flag("once");
 
         if args.flag("clear") {
-            let cleared = match once {
-                true => hosts.set_once(mac, None).await?,
-                false => hosts.pin(mac, None).await?,
+            let cleared = if once {
+                hosts.set_once(mac, None).await?
+            } else {
+                hosts.pin(mac, None).await?
             };
             if !cleared {
                 eprintln!("No machine with the address {mac} has been seen.");
@@ -176,9 +177,10 @@ impl Command for PinCommand {
             return Ok(exit::FAILURE);
         }
 
-        let set = match once {
-            true => hosts.set_once(mac, Some(profile)).await?,
-            false => hosts.pin(mac, Some(profile)).await?,
+        let set = if once {
+            hosts.set_once(mac, Some(profile)).await?
+        } else {
+            hosts.pin(mac, Some(profile)).await?
         };
 
         if !set {
@@ -189,9 +191,10 @@ impl Command for PinCommand {
             return Ok(exit::FAILURE);
         }
 
-        match once {
-            true => println!("{mac}: next boot only, `{profile}`."),
-            false => println!("{mac}: pinned to `{profile}` until cleared."),
+        if once {
+            println!("{mac}: next boot only, `{profile}`.");
+        } else {
+            println!("{mac}: pinned to `{profile}` until cleared.");
         }
         Ok(exit::SUCCESS)
     }
@@ -321,12 +324,9 @@ impl Command for LogCommand {
 }
 
 fn mac_argument(args: &Arguments) -> Option<MacAddr> {
-    let raw = match args.option("mac") {
-        Some(raw) => raw,
-        None => {
-            eprintln!("This command needs --mac=…");
-            return None;
-        }
+    let Some(raw) = args.option("mac") else {
+        eprintln!("This command needs --mac=…");
+        return None;
     };
 
     match raw.parse() {

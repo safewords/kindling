@@ -15,6 +15,7 @@ pub struct BootEventRepository {
 }
 
 impl BootEventRepository {
+    #[must_use]
     pub fn new(database: Database) -> Self {
         Self {
             inner: EntityRepository::<BootEvent>::new(database),
@@ -24,6 +25,7 @@ impl BootEventRepository {
 
     /// Announce every row written here on this feed. Without it the rows are
     /// written and nobody is told, which is what a console command wants.
+    #[must_use]
     pub fn with_live(mut self, live: LiveFeed) -> Self {
         self.live = live;
         self

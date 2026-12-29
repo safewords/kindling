@@ -22,13 +22,13 @@ path = "src/main.rs"
 # The framework. `sea-orm-executor` gives the native SQLite/MySQL/Postgres
 # driver the inventory lives on. Pinned by git `rev`, so a build is the same
 # build until this line changes; both framework crates move together.
-rainier-framework = { git = "https://github.com/safewords/rainier-framework.git", rev = "48b3752d1d2b1850168461730be17f43c6ee3362", features = [
+rainier-framework = { git = "https://github.com/safewords/rainier-framework.git", rev = "9a48cceb0bf57377e71b9a04dede73a99919a3c4", features = [
     "sea-orm-executor",
 ] }
 
 # `#[derive(Entity)]` expands to `::rainier_orm::…`, an absolute path, so the
 # crate defining a model needs the ORM as a direct dependency.
-rainier-orm = { git = "https://github.com/safewords/rainier-framework.git", rev = "48b3752d1d2b1850168461730be17f43c6ee3362" }
+rainier-orm = { git = "https://github.com/safewords/rainier-framework.git", rev = "9a48cceb0bf57377e71b9a04dede73a99919a3c4" }
 
 async-trait = "0.1"
 chrono = { version = "0.4", features = ["clock", "serde"] }
@@ -71,3 +71,51 @@ tokio = { version = "1", features = ["test-util"] }
 # so a local release build does not pay for it.
 [profile.release]
 codegen-units = 1
+
+# `clippy::pedantic`, and below it every lint of it that does not apply here,
+# each with why. To add one, say why too. A lint that is wrong in one place is
+# allowed in that place, with a `reason`. The list is the one rainier-framework
+# keeps, plus what only an application needs.
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# Counts, sizes, durations and figures for a page, far inside either type.
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+# Nearly every fallible function returns the framework's error, so a heading
+# on each would repeat one sentence. What a caller must handle goes in prose.
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+# Their suggestions stop compiling: a trait method that must return a borrow
+# from `self`, and `assert_eq!(x, [])` with no type to infer.
+unnecessary_literal_bound = "allow"
+assert_is_empty = "allow"
+# Handlers, extractors and `map_err` functions take values, and the trait is
+# async whether or not one implementation awaits.
+needless_pass_by_value = "allow"
+unused_async_trait_impl = "allow"
+# Advice for a library's callers. Nobody outside this crate calls these.
+implicit_hasher = "allow"
+# `Option<Option<T>>` is a field that was left out, sent as null, or sent.
+option_option = "allow"
+# Names this code makes itself, and hosts: lowercase by then.
+case_sensitive_file_extension_comparisons = "allow"
+# The router boxes a handler's future, so a large one costs an allocation.
+large_futures = "allow"
+# Its rewrites are shorter, not clearer, and can lose a parenthesis: one would
+# have changed who a permission check lets in.
+nonminimal_bool = "allow"
+# One more allocation while building a page or a query, for text that reads in
+# order.
+format_push_string = "allow"
+# Matters of taste, where the code is the clearer for it.
+default_trait_access = "allow"
+format_collect = "allow"
+items_after_statements = "allow"
+many_single_char_names = "allow"
+match_same_arms = "allow"
+similar_names = "allow"
+struct_excessive_bools = "allow"
+too_many_lines = "allow"
+unused_self = "allow"

@@ -69,6 +69,7 @@ impl Model for Host {
 
 impl Host {
     /// A row for a machine seen for the first time.
+    #[must_use]
     pub fn first_sighting(facts: &ClientFacts) -> Self {
         Self {
             id: 0,
@@ -140,6 +141,7 @@ impl Host {
     /// actually picks an image is the last. Defining it by the row's existence
     /// would make every machine known by the time the decision mattered, and
     /// the rule would silently never fire.
+    #[must_use]
     pub fn overrides(&self) -> Overrides {
         Overrides {
             tags: self.tags.0.clone(),
@@ -150,6 +152,7 @@ impl Host {
         }
     }
 
+    #[must_use]
     pub fn address(&self) -> Option<MacAddr> {
         self.mac.parse().ok()
     }
@@ -162,6 +165,7 @@ impl Host {
     /// made and where the SMBIOS facts are known. `known` and the boot count
     /// are the machine's as they stand, so a `known = false` rule previews as
     /// firing only for machines that have never booted here.
+    #[must_use]
     pub fn facts(&self, ouis: &crate::pxe::oui::OuiDatabase) -> Option<ClientFacts> {
         let mac = self.address()?;
         let arch = crate::pxe::arch::parse_arch(&self.arch)
@@ -188,6 +192,7 @@ impl Host {
         Some(facts)
     }
 
+    #[must_use]
     pub fn has_tag(&self, tag: &str) -> bool {
         self.tags
             .0
@@ -223,6 +228,7 @@ impl Host {
     ///
     /// Written out rather than derived, because `Json<Vec<String>>` is a
     /// storage type and `["lab", "dell"]` is what an API client wants.
+    #[must_use]
     pub fn as_json(&self) -> serde_json::Value {
         serde_json::json!({
             "mac": self.mac,

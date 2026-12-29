@@ -36,6 +36,7 @@ use super::profile::{Profile, ProfileKind};
 pub struct OuiPrefix([u8; 3]);
 
 impl OuiPrefix {
+    #[must_use]
     pub fn matches(&self, mac: MacAddr) -> bool {
         mac.oui() == self.0
     }
@@ -134,6 +135,7 @@ fn parse_time(text: &str) -> Result<NaiveTime, String> {
 }
 
 impl TimeWindow {
+    #[must_use]
     pub fn contains(&self, at: DateTime<Utc>, offset_minutes: i64) -> bool {
         let shifted = at + Duration::minutes(offset_minutes);
         let now = NaiveTime::from_hms_opt(shifted.hour(), shifted.minute(), shifted.second())
@@ -160,7 +162,7 @@ impl fmt::Display for TimeWindow {
 }
 
 /// The flat condition form of earlier releases: one key per fact, a list is
-/// "any of these", and the keys present are ANDed.
+/// "any of these", and the keys present are `ANDed`.
 ///
 /// Still accepted wherever a condition is (`pxe:rule --when=FACT=VALUE` builds
 /// one), and turned straight into a [`Condition`] tree by
@@ -266,11 +268,13 @@ fn yes() -> bool {
 }
 
 impl Rule {
+    #[must_use]
     pub fn stops(&self) -> bool {
         self.stop.unwrap_or(self.profile.is_some())
     }
 
     /// Whether this rule changes anything when it fires.
+    #[must_use]
     pub fn acts(&self) -> bool {
         self.profile.is_some()
             || !self.tag.is_empty()
@@ -320,6 +324,7 @@ impl PolicyDocument {
     /// writes a rule. The boot loaders and the two profiles every policy
     /// needs are there; there are no rules. (An earlier starter imaged every
     /// unknown physical machine, which is not a thing to do by default.)
+    #[must_use]
     pub fn starter() -> Self {
         let profile = |label: &str, kind: ProfileKind| Profile {
             label: Some(label.to_string()),
@@ -357,6 +362,7 @@ impl PolicyDocument {
         }
     }
 
+    #[must_use]
     pub fn rule(&self, name: &str) -> Option<&Rule> {
         self.rules.iter().find(|rule| rule.name == name)
     }
@@ -382,15 +388,14 @@ impl LoadError {
 
 impl fmt::Display for LoadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.problems.len() {
-            1 => f.write_str(&self.problems[0]),
-            _ => {
-                writeln!(f, "the policy has {} problems:", self.problems.len())?;
-                for problem in &self.problems {
-                    writeln!(f, "  - {problem}")?;
-                }
-                Ok(())
+        if self.problems.len() == 1 {
+            f.write_str(&self.problems[0])
+        } else {
+            writeln!(f, "the policy has {} problems:", self.problems.len())?;
+            for problem in &self.problems {
+                writeln!(f, "  - {problem}")?;
             }
+            Ok(())
         }
     }
 }
@@ -473,7 +478,7 @@ impl RuleSet {
         // `script_file` pointed a profile at a script on one machine's disk,
         // read when a policy file was imported. There are no policy files, so
         // the script goes in the profile, where the database holds it.
-        for (name, profile) in document.profiles.iter_mut() {
+        for (name, profile) in &mut document.profiles {
             if profile.script_file.is_some() {
                 problems.push(format!(
                     "profile `{name}` names a `script_file`; the policy does not read files. Put \
@@ -633,6 +638,7 @@ impl RuleSet {
     /// The policy as a document again: what the API returns, what an export
     /// writes, and what an edit starts from. Rules come out in evaluation
     /// order.
+    #[must_use]
     pub fn to_document(&self) -> PolicyDocument {
         PolicyDocument {
             settings: self.settings.clone(),
@@ -642,37 +648,45 @@ impl RuleSet {
         }
     }
 
+    #[must_use]
     pub fn with_origin(mut self, origin: Origin) -> Self {
         self.origin = origin;
         self
     }
 
+    #[must_use]
     pub fn settings(&self) -> &Settings {
         &self.settings
     }
 
+    #[must_use]
     pub fn profiles(&self) -> &BTreeMap<String, Profile> {
         &self.profiles
     }
 
+    #[must_use]
     pub fn profile(&self, name: &str) -> Option<&Profile> {
         self.profiles.get(name)
     }
 
+    #[must_use]
     pub fn rules(&self) -> &[Rule] {
         &self.rules
     }
 
     /// Where this policy came from.
+    #[must_use]
     pub fn origin(&self) -> &Origin {
         &self.origin
     }
 
     /// The same, as text: `database`, a path, or `inline`.
+    #[must_use]
     pub fn source(&self) -> String {
         self.origin.to_string()
     }
 
+    #[must_use]
     pub fn loaded_at(&self) -> DateTime<Utc> {
         self.loaded_at
     }
@@ -685,6 +699,7 @@ impl RuleSet {
             .map(String::as_str)
     }
 
+    #[must_use]
     pub fn bootloaders(&self) -> &BTreeMap<String, String> {
         &self.bootloaders
     }
@@ -697,6 +712,7 @@ impl RuleSet {
     }
 
     /// Run the rules.
+    #[must_use]
     pub fn evaluate(&self, facts: &ClientFacts) -> Evaluation {
         let offset = self.settings.timezone_offset_minutes;
         let mut evaluation = Evaluation::default();

@@ -65,6 +65,7 @@ fn invalid(problem: impl Into<String>) -> EditError {
     EditError::invalid(problem)
 }
 
+#[allow(clippy::unnecessary_wraps, reason = "it is the command's answer")]
 fn usage(command: &str, help: &str) -> Result<i32> {
     eprintln!("{help}\n\n(`pxe help {command}` says the same.)");
     Ok(exit::FAILURE)
@@ -299,6 +300,7 @@ impl Command for RuleCommand {
     }
 }
 
+#[allow(clippy::unnecessary_wraps, reason = "it is the command's answer")]
 fn fail(problem: String) -> Result<i32> {
     eprintln!("{problem}\n\nNothing changed.");
     Ok(exit::FAILURE)

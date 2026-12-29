@@ -3,7 +3,7 @@
 //! wimboot boots Windows Setup over HTTP, but Setup reads its install image
 //! (`install.wim`, several gigabytes) from a disk or an SMB share and from
 //! nothing else, and the whole image is too big to hand over in RAM. So the
-//! WinPE that wimboot starts maps a share and runs `setup.exe` from it. This is
+//! `WinPE` that wimboot starts maps a share and runs `setup.exe` from it. This is
 //! that share, from the same process as everything else a machine boots from,
 //! rather than a Samba installed beside it.
 //!
@@ -12,7 +12,7 @@
 //! - **Read-only.** Every share is [`Access::Read`] for its one account. A
 //!   write, rename, delete or attribute change is refused by the server, not
 //!   by convention.
-//! - **One account, NTLMv2, signed.** WinPE from Windows 11 24H2 on refuses
+//! - **One account, `NTLMv2`, signed.** `WinPE` from Windows 11 24H2 on refuses
 //!   insecure guest logons and requires signing, so there is no guest mode to
 //!   offer; the account is `[smb] user` / `password`, and every session signs
 //!   (`require_signing`). An empty password stops `pxe:serve` rather than
@@ -21,7 +21,7 @@
 //!   named relative to it. Opens below it are confined with `cap-std`, so a
 //!   symlink in the media cannot reach the rest of the disk.
 //!
-//! The protocol itself — SMB 2.0.2 to 3.1.1, NTLMv2, signing — is the
+//! The protocol itself — SMB 2.0.2 to 3.1.1, `NTLMv2`, signing — is the
 //! `smb-server` crate's. This module decides what is shared, to whom, and that
 //! it cannot be written.
 

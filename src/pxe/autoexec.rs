@@ -26,6 +26,7 @@ pub const NAME: &str = "autoexec.ipxe";
 /// If the chain fails — the HTTP port is blocked, the server is down — the
 /// machine is not left at an iPXE prompt nobody is watching: it says why on
 /// its console and hands back to the firmware's next boot device.
+#[must_use]
 pub fn script(http_base: &str) -> String {
     let base = http_base.trim_end_matches('/');
     format!(

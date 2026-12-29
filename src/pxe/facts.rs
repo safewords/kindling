@@ -36,6 +36,7 @@ pub enum Stage {
 }
 
 impl Stage {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             Stage::Firmware => "firmware",
@@ -72,6 +73,7 @@ pub enum IpxeBuild {
 }
 
 impl IpxeBuild {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             IpxeBuild::NotIpxe => "not-ipxe",
@@ -147,6 +149,7 @@ pub struct ClientFacts {
 }
 
 impl ClientFacts {
+    #[must_use]
     pub fn new(mac: MacAddr, arch: ClientArch, stage: Stage) -> Self {
         Self {
             mac,
@@ -196,6 +199,7 @@ impl ClientFacts {
     /// Read from the user class rather than assumed from the stage, because
     /// during DHCP this is precisely the question being answered: an iPXE that
     /// is handed iPXE again boots in a loop until somebody notices.
+    #[must_use]
     pub fn is_ipxe(&self) -> bool {
         if self.stage == Stage::Ipxe || self.ipxe_options {
             return true;
@@ -212,6 +216,7 @@ impl ClientFacts {
     /// builds. It is here so a log line, `pxe:test` or a future rule can say
     /// which one a machine is running, which is the first question when a
     /// boot misbehaves.
+    #[must_use]
     pub fn ipxe_build(&self) -> IpxeBuild {
         if !self.is_ipxe() {
             return IpxeBuild::NotIpxe;
@@ -230,6 +235,7 @@ impl ClientFacts {
     }
 
     /// Whether the firmware asked over HTTP rather than TFTP.
+    #[must_use]
     pub fn is_http_boot(&self) -> bool {
         self.arch.is_http_boot()
             || self
@@ -248,19 +254,20 @@ impl ClientFacts {
         self.relay_ip.map(IpAddr::V4).or(self.client_ip)
     }
 
+    #[must_use]
     pub fn has_tag(&self, tag: &str) -> bool {
         self.tags.iter().any(|held| held.eq_ignore_ascii_case(tag))
     }
 
     /// A one-line description for a log or a table.
+    #[must_use]
     pub fn summary(&self) -> String {
         let vendor = self.vendor.as_deref().unwrap_or("unknown vendor");
         let name = self
             .product
             .as_deref()
             .or(self.hostname.as_deref())
-            .map(|name| format!(" ({name})"))
-            .unwrap_or_default();
+            .map_or_default(|name| format!(" ({name})"));
         format!("{} — {vendor}{name}, {}", self.mac, self.arch.label())
     }
 

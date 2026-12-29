@@ -66,7 +66,7 @@ pub async fn profile(request: Req) -> Result<Response> {
     let mac = query_mac(&request).unwrap_or(MacAddr::ZERO);
     let facts = facts_from_query(&request, mac);
 
-    let script = service.named_profile(&name, facts).await?;
+    let script = service.named_profile(&name, facts)?;
     Ok(ipxe(script))
 }
 
@@ -116,6 +116,7 @@ pub async fn file(request: Req) -> Result<Response> {
 /// — which is the only place any of it is known. `:uristring` is iPXE's own
 /// URI encoding, and it is on every free-text field because a product name
 /// with a space in it would otherwise truncate the query string.
+#[must_use]
 pub fn reflector(base: &str) -> String {
     let base = base.trim_end_matches('/');
     format!(
@@ -147,7 +148,7 @@ fn facts_from_query(request: &Request, mac: MacAddr) -> ClientFacts {
     // rather than parsed, and the platform says which firmware is under it.
     let platform = request.input("platform").map(|p| p.to_lowercase());
     let arch = match request.input("arch").map(|a| a.to_lowercase()).as_deref() {
-        Some("x86_64") | Some("x64") => match platform.as_deref() {
+        Some("x86_64" | "x64") => match platform.as_deref() {
             Some("pcbios") => ClientArch::BIOS,
             _ => ClientArch::X64_UEFI,
         },
@@ -155,7 +156,7 @@ fn facts_from_query(request: &Request, mac: MacAddr) -> ClientFacts {
             Some("pcbios") => ClientArch::BIOS,
             _ => ClientArch::X86_UEFI,
         },
-        Some("arm64") | Some("aarch64") => ClientArch::ARM64_UEFI,
+        Some("arm64" | "aarch64") => ClientArch::ARM64_UEFI,
         // Anything else may be an architecture label or a number, which is
         // what `pxe:test --arch` passes.
         other => other.and_then(parse_arch).unwrap_or(ClientArch::X64_UEFI),
@@ -171,9 +172,7 @@ fn facts_from_query(request: &Request, mac: MacAddr) -> ClientFacts {
         // Builds from before the rename say `safewords`.
         .with_user_class(Some(
             match request.input("loader").as_deref() {
-                Some("kindling") | Some(LEGACY_OWN_LOADER) => {
-                    crate::pxe::facts::OWN_IPXE_USER_CLASS
-                }
+                Some("kindling" | LEGACY_OWN_LOADER) => crate::pxe::facts::OWN_IPXE_USER_CLASS,
                 _ => "iPXE",
             }
             .to_string(),
@@ -309,7 +308,7 @@ mod tests {
     fn an_empty_ipxe_variable_is_not_a_fact() {
         // iPXE substitutes "" for a variable it does not have, and a rule
         // matching `product = ["*"]` must not fire on that.
-        assert_eq!(non_empty(Some("".into())), None);
+        assert_eq!(non_empty(Some(String::new())), None);
         assert_eq!(non_empty(Some("   ".into())), None);
         assert_eq!(
             non_empty(Some(" OptiPlex 7090 ".into())),

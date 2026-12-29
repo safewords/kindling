@@ -35,6 +35,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
+    #[must_use]
     pub fn as_u16(&self) -> u16 {
         match self {
             ErrorCode::NotDefined => 0,
@@ -61,6 +62,7 @@ pub struct ReadRequest {
 }
 
 impl ReadRequest {
+    #[must_use]
     pub fn option_u64(&self, name: &str) -> Option<u64> {
         self.options.get(name).and_then(|value| value.parse().ok())
     }
@@ -69,6 +71,7 @@ impl ReadRequest {
     ///
     /// `netascii` would line-ending-convert a kernel image, and `mail` has not
     /// existed since 1995.
+    #[must_use]
     pub fn is_octet(&self) -> bool {
         self.mode.eq_ignore_ascii_case("octet")
     }
@@ -188,6 +191,7 @@ fn split_nul(bytes: &[u8]) -> impl Iterator<Item = String> + '_ {
         .map(|field| String::from_utf8_lossy(field).into_owned())
 }
 
+#[must_use]
 pub fn data(block: u16, payload: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(4 + payload.len());
     out.extend_from_slice(&OP_DATA.to_be_bytes());
@@ -196,6 +200,7 @@ pub fn data(block: u16, payload: &[u8]) -> Vec<u8> {
     out
 }
 
+#[must_use]
 pub fn ack(block: u16) -> Vec<u8> {
     let mut out = Vec::with_capacity(4);
     out.extend_from_slice(&OP_ACK.to_be_bytes());
@@ -203,6 +208,7 @@ pub fn ack(block: u16) -> Vec<u8> {
     out
 }
 
+#[must_use]
 pub fn error(code: ErrorCode, message: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(5 + message.len());
     out.extend_from_slice(&OP_ERROR.to_be_bytes());
@@ -212,6 +218,7 @@ pub fn error(code: ErrorCode, message: &str) -> Vec<u8> {
     out
 }
 
+#[must_use]
 pub fn oack(options: &BTreeMap<String, String>) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(&OP_OACK.to_be_bytes());
@@ -228,6 +235,7 @@ pub fn oack(options: &BTreeMap<String, String>) -> Vec<u8> {
 ///
 /// Firmware sends `\ipxe\undionly.kpxe` as readily as `ipxe/undionly.kpxe`,
 /// and a leading slash is common. None of that changes which file is meant.
+#[must_use]
 pub fn normalise_filename(filename: &str) -> String {
     let mut name = filename.replace('\\', "/");
     // Some routers (UniFi's "Network Boot") only accept a full `tftp://host/path`
@@ -242,8 +250,7 @@ pub fn normalise_filename(filename: &str) -> String {
     {
         name = name[7..]
             .split_once('/')
-            .map(|(_, path)| path.to_string())
-            .unwrap_or_default();
+            .map_or_default(|(_, path)| path.to_string());
     }
     name.trim_start_matches('/').to_string()
 }

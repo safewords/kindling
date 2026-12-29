@@ -35,7 +35,7 @@ use crate::pxe::mac::MacAddr;
 /// A script is fetched within seconds of the exchange. An hour covers a
 /// machine left at an iPXE prompt or a menu and then sent round again, without
 /// vouching for an address long after its lease could have moved.
-const REMEMBERED_FOR: Duration = Duration::from_secs(60 * 60);
+const REMEMBERED_FOR: Duration = Duration::from_hours(1);
 
 /// The most addresses kept for one machine. Firmware and iPXE each run their
 /// own exchange and are usually, not always, given the same address.
@@ -57,6 +57,7 @@ impl Default for AddressBook {
 }
 
 impl AddressBook {
+    #[must_use]
     pub fn new(remembered_for: Duration, capacity: usize) -> Self {
         Self {
             remembered_for,
@@ -115,18 +116,17 @@ impl AddressBook {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<MacAddr, Vec<(IpAddr, Instant)>>> {
         // Plain data; a panic elsewhere cannot leave it half-written.
-        self.seen.lock().unwrap_or_else(|e| e.into_inner())
+        self.seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
 /// An IPv4 client on a dual-stack listener arrives as `::ffff:a.b.c.d`.
 fn canonical(address: IpAddr) -> IpAddr {
     match address {
-        IpAddr::V6(v6) => v6
-            .to_ipv4_mapped()
-            .map(IpAddr::V4)
-            .unwrap_or(IpAddr::V6(v6)),
-        v4 => v4,
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(IpAddr::V6(v6), IpAddr::V4),
+        v4 @ IpAddr::V4(_) => v4,
     }
 }
 
@@ -202,7 +202,7 @@ mod tests {
             book.saw(
                 mac(last),
                 ip("10.0.0.9"),
-                start + Duration::from_secs(last as u64),
+                start + Duration::from_secs(u64::from(last)),
             );
         }
         assert_eq!(book.lock().len(), 3);

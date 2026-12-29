@@ -12,7 +12,15 @@ use std::net::Ipv4Addr;
 use rainier_framework::config::{Config, Env};
 use rainier_framework::prelude::*;
 
-use crate::config::keys::*;
+use crate::config::keys::{
+    PXE_API_TOKEN, PXE_BOOT_VERIFY_SOURCE, PXE_DESCRIPTION, PXE_DHCP_BIND,
+    PXE_DHCP_BOOT_SERVER_PORT, PXE_DHCP_ENABLED, PXE_EVENT_RETENTION_DAYS, PXE_HTTP_BASE,
+    PXE_LOOP_THRESHOLD, PXE_LOOP_WINDOW_SECS, PXE_OUI_FILE, PXE_SERVER_IP, PXE_SMB_BIND,
+    PXE_SMB_ENABLED, PXE_SMB_PASSWORD, PXE_SMB_PORT, PXE_SMB_SHARES, PXE_SMB_USER, PXE_TFTP_BIND,
+    PXE_TFTP_ENABLED, PXE_TFTP_MAX_BLOCK_SIZE, PXE_TFTP_MAX_TRANSFERS,
+    PXE_TFTP_MAX_TRANSFERS_PER_CLIENT, PXE_TFTP_MAX_WINDOW_SIZE, PXE_TFTP_PORT, PXE_TFTP_ROOT,
+    SERVER_PORT,
+};
 
 pub fn configure(config: &Config, env: &Env) -> Result<()> {
     let dhcp_enabled = env.bool("PXE_DHCP_ENABLED", true);
@@ -162,6 +170,7 @@ pub fn configure(config: &Config, env: &Env) -> Result<()> {
 /// which local address a packet to that destination would leave from. It is
 /// the one portable way to answer "which of my addresses do other machines see
 /// me as", and it works with no network at all, falling back to loopback.
+#[must_use]
 pub fn detect_server_ip() -> Ipv4Addr {
     fn probe(destination: &str) -> Option<Ipv4Addr> {
         let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
@@ -183,6 +192,7 @@ pub fn detect_server_ip() -> Ipv4Addr {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::keys::APP_ENV;
 
     /// A developer's machine, which is what these defaults are about.
     /// Production has its own tests below, because unset means production and

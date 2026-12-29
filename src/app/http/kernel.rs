@@ -29,6 +29,7 @@ pub fn register(registry: &MiddlewareRegistry, trace: Option<Trace>) {
 /// limiter is built to stop, and stopping it means machines that do not come
 /// back. The expensive work behind these routes is one indexed query and a
 /// string; the protection that matters is that they change nothing.
+#[must_use]
 pub fn boot() -> MiddlewareStack {
     MiddlewareStack::new()
 }
@@ -41,12 +42,14 @@ pub fn boot() -> MiddlewareStack {
 /// states a limit that is multiplied by however many replicas are running, so
 /// it is a number nobody can act on. A deployment that needs a real limit
 /// wants one in the proxy in front, where the count is of the whole service.
+#[must_use]
 pub fn open() -> MiddlewareStack {
     MiddlewareStack::new()
 }
 
 /// The management API: everything that reads or changes the inventory, the
 /// policy or the configuration.
+#[must_use]
 pub fn guarded() -> MiddlewareStack {
     open().with_stack(MiddlewareStack::new().resolved(|settings: Arc<Config>| {
         RequireToken::new(settings.get_or(PXE_API_TOKEN, String::new()))

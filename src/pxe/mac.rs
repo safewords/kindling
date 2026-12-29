@@ -19,20 +19,24 @@ pub struct MacAddr([u8; 6]);
 impl MacAddr {
     pub const ZERO: MacAddr = MacAddr([0; 6]);
 
+    #[must_use]
     pub const fn new(octets: [u8; 6]) -> Self {
         Self(octets)
     }
 
+    #[must_use]
     pub const fn octets(&self) -> [u8; 6] {
         self.0
     }
 
     /// The first three octets — the part IEEE assigns to a manufacturer.
+    #[must_use]
     pub const fn oui(&self) -> [u8; 3] {
         [self.0[0], self.0[1], self.0[2]]
     }
 
     /// The OUI as `aa:bb:cc`, which is how a rule file writes it.
+    #[must_use]
     pub fn oui_string(&self) -> String {
         format!("{:02x}:{:02x}:{:02x}", self.0[0], self.0[1], self.0[2])
     }
@@ -42,24 +46,29 @@ impl MacAddr {
     /// Worth knowing because it means the OUI is not an assignment and no
     /// vendor lookup will find it: hypervisors, containers and bonded
     /// interfaces all mint addresses in this space.
+    #[must_use]
     pub const fn is_locally_administered(&self) -> bool {
         self.0[0] & 0x02 != 0
     }
 
+    #[must_use]
     pub const fn is_multicast(&self) -> bool {
         self.0[0] & 0x01 != 0
     }
 
+    #[must_use]
     pub const fn is_zero(&self) -> bool {
         matches!(self.0, [0, 0, 0, 0, 0, 0])
     }
 
     /// Twelve lowercase hex digits and nothing else — the URL spelling.
+    #[must_use]
     pub fn hyphenless(&self) -> String {
         self.0.iter().map(|b| format!("{b:02x}")).collect()
     }
 
     /// The spelling iPXE uses in `${net0/mac}`, which is also ours.
+    #[must_use]
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         let octets: [u8; 6] = bytes.get(..6)?.try_into().ok()?;
         Some(Self(octets))
