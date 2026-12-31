@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 // Built once here, so that is not part of what a test waits for.
 import "./App.vue";
+import { setToken } from "./lib/api.js";
 
 const sockets = [];
 
 beforeEach(() => {
   sockets.length = 0;
-  localStorage.setItem("kindling.token", "example-token");
+  setToken("example-token");
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
   vi.stubGlobal("scrollTo", () => {});
   vi.stubGlobal(
