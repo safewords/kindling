@@ -40,8 +40,8 @@ export const New = {
     await userEvent.type(screen.getByLabelText("Initrd 1"), "initrd.img");
     await userEvent.click(screen.getByRole("button", { name: "+ initrd" }));
     await userEvent.click(screen.getByRole("button", { name: "Remove initrd 2" }));
-    await userEvent.type(screen.getByLabelText("Kernel command line"), "quiet ");
     await userEvent.click(screen.getByRole("button", { name: "mac" }));
+    await userEvent.type(screen.getByLabelText("Kernel command line"), " quiet");
     await userEvent.type(screen.getByLabelText(/^For which machine/), "02:00:00:11:22:33");
 
     await waitFor(() => expect(lastRender()?.mac).toBe("02:00:00:11:22:33"));
@@ -55,7 +55,7 @@ export const New = {
         description: "Changes nothing on the disk.",
         kernel: "{{boot}}/vmlinuz",
         initrd: ["initrd.img"],
-        cmdline: "quiet {{mac}}",
+        cmdline: "{{mac}} quiet",
       },
     });
   },
@@ -105,6 +105,8 @@ export const EditMenu = {
   args: { profile: byName("menu") },
   play: async ({ userEvent, args }) => {
     await expect(screen.getByLabelText("Default")).toHaveValue("local-disk");
+    await userEvent.selectOptions(screen.getByLabelText("Default"), "ubuntu-2404");
+    await userEvent.selectOptions(screen.getByLabelText("Default"), "local-disk");
     await userEvent.click(screen.getByRole("button", { name: "+ entry" }));
     await userEvent.selectOptions(screen.getByLabelText("Entry 3: profile"), "rescue");
     await userEvent.type(screen.getByLabelText("Entry 3: label"), "Rescue");

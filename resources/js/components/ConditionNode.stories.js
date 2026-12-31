@@ -25,6 +25,11 @@ const known = { fact: "known", op: "is", value: false };
 export const Group = {
   args: { node: { all: [vendor, known] } },
   play: async ({ canvas, userEvent }) => {
+    // A group inside a group is there for the other way of joining.
+    await userEvent.click(canvas.getByRole("button", { name: "+ group" }));
+    await expect(tree(canvas).all[2]).toHaveProperty("any");
+    await userEvent.click(canvas.getByRole("button", { name: "Remove this group" }));
+
     await userEvent.click(canvas.getByRole("button", { name: "any of" }));
     await userEvent.click(canvas.getByRole("button", { name: "any of" }));
     await expect(tree(canvas)).toEqual({ any: [vendor, known] });

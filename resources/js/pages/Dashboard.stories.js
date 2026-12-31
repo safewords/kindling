@@ -62,7 +62,7 @@ export const InventoryUnreachable = {
     api: {
       "GET /api/status": () => ok(status({ inventory: { status: "unreachable" }, inventory_error: "unable to open database file: /srv/kindling/storage/kindling.db" })),
       "GET /api/hosts": broken,
-      "GET /api/events": broken,
+      "GET /api/events": () => (asked("/api/events") === 1 ? broken() : ok({ data: [event({ id: 90, mac: "02:00:00:11:22:03" })] })),
     },
   },
   play: async ({ canvas }) => {
@@ -72,6 +72,16 @@ export const InventoryUnreachable = {
     await expect(canvas.getByText(/unable to open database file/)).toBeVisible();
     says("event", event({ id: 101 }));
     await expect(await canvas.findByRole("link", { name: "02:00:00:11:22:01" })).toBeVisible();
+  },
+};
+
+/** The database is back, and so is the log. */
+export const InventoryBack = {
+  parameters: InventoryUnreachable.parameters,
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByText("The boot log could not be read.")).toBeVisible();
+    says("resync", { missed: 1 });
+    await expect(await canvas.findByRole("link", { name: "02:00:00:11:22:03" })).toBeVisible();
   },
 };
 

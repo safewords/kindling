@@ -141,6 +141,24 @@ export const NoRoomBetween = {
   },
 };
 
+/** "Any of these" and also at night: the hours are added around it, not as one more of them. */
+export const HoursAroundAnyOf = {
+  args: { rule: rule({ unless: null }) },
+  play: async ({ userEvent, args }) => {
+    await waitFor(() => expect(press("Save")).toBeEnabled());
+    await userEvent.click(step("Which machines"));
+    await userEvent.click(press("any of"));
+    await userEvent.click(step("Exceptions"));
+    await userEvent.click(press("+ overnight window"));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Except when…" }));
+    await userEvent.click(within(screen.getByRole("group", { name: "Exceptions" })).getAllByRole("button", { name: "all of" })[0]);
+    await userEvent.click(press("Save"));
+    const saved = args.onSave.mock.lastCall[0];
+    await expect(saved.when).toEqual({ all: [{ any: rule().when.all }, { fact: "time", op: "between", value: ["22:00", "06:00"] }] });
+    await expect(saved.unless).toHaveProperty("all");
+  },
+};
+
 /** Conditions written elsewhere, a single test and a `not`, are kept when nobody opens their steps. */
 export const WrittenElsewhere = {
   args: {
@@ -245,17 +263,19 @@ export const SlowReview = {
   parameters: {
     api: {
       "POST /api/policy/preview": async () => {
-        const first = sent("/api/policy/preview").length === 1;
-        await new Promise((done) => setTimeout(done, first ? 500 : 0));
-        if (first) return fail(500, "The first one failed.");
-        return ok(impact({ changes: 2 }));
+        const turn = sent("/api/policy/preview").length;
+        await new Promise((done) => setTimeout(done, turn < 3 ? 500 : 0));
+        if (turn === 1) return fail(500, "The first one failed.");
+        return ok(impact({ changes: turn === 2 ? 40 : 2 }));
       },
     },
   },
   play: async ({ userEvent }) => {
     await userEvent.click(step("Review"));
-    await userEvent.click(step("Name & order"));
-    await userEvent.click(step("Review"));
+    for (let i = 0; i < 2; i += 1) {
+      await userEvent.click(step("Name & order"));
+      await userEvent.click(step("Review"));
+    }
     await expect(await screen.findByText("2 machines would boot something different next time.")).toBeVisible();
     await new Promise((done) => setTimeout(done, 600));
     await expect(screen.queryByText("The first one failed.")).not.toBeInTheDocument();
@@ -379,6 +399,9 @@ export const SaveAsStarter = {
 
     await userEvent.click(press("Save as starter…"));
     await userEvent.click(within(await screen.findByRole("dialog", { name: "Save as a starter" })).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Save as a starter" })).not.toBeInTheDocument());
+    await userEvent.click(press("Save as starter…"));
+    await userEvent.click(within(await screen.findByRole("dialog", { name: "Save as a starter" })).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Save as a starter" })).not.toBeInTheDocument());
   },
 };

@@ -29,6 +29,11 @@ export const Default = {
 /** Something is lost: the button is red and says what it does. */
 export const Danger = {
   args: { title: "Forget 02:00:00:11:22:33?", action: "Forget it", danger: true, default: "This cannot be undone." },
+  play: async ({ args, userEvent }) => {
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    await expect(args.onClose).toHaveBeenCalledOnce();
+    await expect(args.onConfirm).not.toHaveBeenCalled();
+  },
 };
 
 /** Pressed once is enough. */

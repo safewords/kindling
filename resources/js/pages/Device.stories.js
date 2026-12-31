@@ -40,6 +40,10 @@ export const NeverSeen = {
   parameters: { api: { "GET /api/hosts/:mac": () => fail(404, `no machine ${MAC}`) } },
   play: async ({ canvas }) => {
     await expect(await canvas.findByText(/No machine with that address has been seen here/)).toBeVisible();
+    // Nothing is asked about a machine that is not there.
+    says("policy", { reloaded: true });
+    await new Promise((done) => setTimeout(done, 700));
+    await expect(sent("POST", "/api/rules/test")).toHaveLength(0);
     // It asks to boot while the page is open.
     says("host", host({ boot_count: 0 }));
     await expect(await canvas.findByText("never booted here")).toBeVisible();
@@ -313,7 +317,8 @@ export const SlowPrediction = {
   },
   play: async ({ canvas }) => {
     await waitFor(() => expect(sent("POST", "/api/rules/test")).toHaveLength(1));
-    says("host", host());
+    // The whole page is loaded again before the first answer has come.
+    says("resync", { missed: 1 });
     await waitFor(() => expect(sent("POST", "/api/rules/test")).toHaveLength(2), { timeout: 2000 });
     await expect(await canvas.findByText("The new answer.", {}, { timeout: 2000 })).toBeVisible();
     await expect(canvas.queryByText("The old answer.")).not.toBeInTheDocument();

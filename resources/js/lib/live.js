@@ -151,7 +151,6 @@ function connect() {
 }
 
 function scheduleReconnect() {
-  if (retry) return;
   const delay = Math.min(BACKOFF_CAP_MS, BACKOFF_BASE_MS * 2 ** live.attempts);
   live.attempts += 1;
   // Jittered, so twenty open tabs do not arrive at a restarted server in the

@@ -36,8 +36,10 @@ export const Failed = {
   parameters: { api: { "GET /api/hosts": () => (asked("/api/hosts").length === 1 ? fail(500, "could not open the database") : ok(hostList())) } },
   play: async ({ canvas, userEvent }) => {
     await expect(await canvas.findByText("Could not load the machines.")).toBeVisible();
-    await userEvent.click(canvas.getByRole("button", { name: "Refresh" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Try again" }));
     await expect(await canvas.findByText("4 machines")).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(asked("/api/hosts")).toHaveLength(3));
     await expect(canvas.queryByRole("alert")).not.toBeInTheDocument();
   },
 };

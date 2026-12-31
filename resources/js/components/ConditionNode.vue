@@ -37,7 +37,7 @@ const kind = computed(() =>
   "all" in props.node ? "all" : "any" in props.node ? "any" : "not" in props.node ? "not" : "test",
 );
 const children = computed(() => props.node[kind.value]);
-const spec = computed(() => (kind.value === "test" ? factSpec(props.node.fact) : null));
+const spec = computed(() => factSpec(props.node.fact));
 
 // A button that takes itself off the page passes the keyboard on.
 const addButton = ref(null);

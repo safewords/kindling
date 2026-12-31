@@ -39,6 +39,15 @@ export const List = {
   },
 };
 
+/** The server takes one value without a list around it. Adding to it makes the list. */
+export const OneWithoutAList = {
+  args: { fact: "vendor", op: "in", modelValue: "Example Computers" },
+  play: async ({ canvas, userEvent, args }) => {
+    await userEvent.type(canvas.getByRole("textbox"), "Sample Servers{Enter}");
+    await expect(last(args)).toEqual(["Example Computers", "Sample Servers"]);
+  },
+};
+
 /** Used for "Add tags" as well, where the fact's own name would not say which. */
 export const Labelled = {
   args: { fact: "tag", op: "has_any", modelValue: [], label: "Remove tags" },

@@ -364,7 +364,7 @@ const FACETS = [
               <span class="rounded border px-1.5 py-0.5 text-xs" :class="deviceTone(host.device_class)">{{ host.vendor || "unknown" }}</span>
             </td>
             <td class="max-w-64 min-w-32 px-3 py-2 wrap-anywhere text-slate-300">{{ host.hostname || host.product || "—" }}</td>
-            <td class="px-3 py-2 font-mono text-xs whitespace-nowrap text-slate-500">{{ host.arch || "—" }}</td>
+            <td class="px-3 py-2 font-mono text-xs whitespace-nowrap text-slate-500">{{ host.arch }}</td>
             <td class="px-3 py-2 font-mono text-xs whitespace-nowrap text-slate-400">{{ host.last_profile || "—" }}</td>
             <td class="px-3 py-2 text-xs whitespace-nowrap">
               <span v-if="host.once_profile" class="rounded border border-amber-400/40 bg-amber-400/10 px-1.5 py-0.5 text-amber-200">
