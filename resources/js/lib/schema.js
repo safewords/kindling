@@ -15,7 +15,8 @@ let loading = null;
 export function loadSchema() {
   if (!loading) {
     loading = api.policySchema().then((s) => {
-      Object.assign(schema, s, { loaded: true });
+      // The server names x64-uefi twice: two option 93 numbers mean it.
+      Object.assign(schema, s, { architectures: [...new Set(s.architectures)], loaded: true });
       return schema;
     });
     loading.catch(() => (loading = null));
@@ -57,17 +58,15 @@ export function defaultValue(fact, op) {
     case "none":
       return null;
     case "bool":
-      return spec?.example === "false" ? false : true;
+      return spec.example !== "false";
     case "number":
-      return Number(spec?.example) || 0;
+      return Number(spec.example);
     case "range":
       return [0, 3];
     case "window":
       return ["22:00", "06:00"];
     case "choice":
-      return spec?.choices?.[0] || "";
-    case "choices":
-      return [];
+      return spec.choices[0];
     case "text":
       return "";
     default:
@@ -77,18 +76,15 @@ export function defaultValue(fact, op) {
 
 export function newTest(fact = "vendor") {
   const spec = factSpec(fact);
-  const op = spec?.operators?.[0] || "glob";
-  const test = { fact, op, value: defaultValue(fact, op) };
-  if (spec?.keyed) test.key = "";
-  return test;
+  const op = spec.operators[0];
+  return { fact, op, value: defaultValue(fact, op) };
 }
 
-export const isGroup = (node) => node && ("all" in node || "any" in node || "not" in node);
+const isGroup = (node) => ("all" in node || "any" in node || "not" in node);
 export const always = () => ({ all: [] });
 
 /** A condition tree in words — the same shape of sentence the server writes. */
 export function describe(node) {
-  if (!node) return "anything";
   if ("all" in node) {
     if (!node.all.length) return "anything";
     return node.all.map((c) => wrap(c, "all")).join(" and ");
@@ -103,39 +99,28 @@ export function describe(node) {
   const fact = node.key ? `${spec?.label || node.fact} “${node.key}”` : spec?.label || node.fact;
   const op = opSpec(node.op);
   if (!op.takes_value) return `${fact} ${op.label}`;
-  return `${fact} ${op.label} ${showValue(node.value)}`;
+  return `${fact} ${op.label} ${showValue(node.value, /between$/.test(node.op) ? " and " : " | ")}`;
 }
 
 function wrap(node, parent) {
   const text = describe(node);
   if (isGroup(node) && !("not" in node) && Object.keys(node)[0] !== parent) {
     const children = node.all || node.any;
-    if (children?.length > 1) return `(${text})`;
+    if (children.length > 1) return `(${text})`;
   }
   return text;
 }
 
-export function showValue(value) {
-  if (Array.isArray(value)) return value.length ? value.join(" | ") : "…";
+export function showValue(value, between = " | ") {
+  if (Array.isArray(value)) return value.length ? value.join(between) : "…";
   if (value === true) return "yes";
   if (value === false) return "no";
   if (value === "" || value === null || value === undefined) return "…";
   return String(value);
 }
 
-/** Every test in a tree, flattened — for "which facts does this ask". */
-export function tests(node, out = []) {
-  if (!node) return out;
-  if ("all" in node) node.all.forEach((c) => tests(c, out));
-  else if ("any" in node) node.any.forEach((c) => tests(c, out));
-  else if ("not" in node) tests(node.not, out);
-  else out.push(node);
-  return out;
-}
-
 /** Tidy a tree for saving: collapse groups of one, drop empty values. */
 export function normalise(node) {
-  if (!node) return always();
   if ("all" in node || "any" in node) {
     const key = "all" in node ? "all" : "any";
     const children = node[key].map(normalise).filter((c) => !(("all" in c) && !c.all.length && key === "all"));
@@ -152,4 +137,41 @@ export function normalise(node) {
   return test;
 }
 
-export const clone = (value) => JSON.parse(JSON.stringify(value ?? null));
+/**
+ * A stored condition with every value the way the editor's boxes hold it.
+ *
+ * The server takes more spellings than the boxes make: a rule written on the
+ * command line may say `"22:00-06:00"`, `"yes"`, `"Monday"` or
+ * `equals: ["a", "b"]`. A box that did not know one would show itself empty,
+ * and saving would lose what the rule said.
+ */
+export function editable(node) {
+  for (const key of ["all", "any"]) if (key in node) return { [key]: node[key].map(editable) };
+  if ("not" in node) return { not: editable(node.not) };
+  const { fact, value } = node;
+  const type = factSpec(fact)?.type;
+  const holding = (next) => ({ ...node, value: next });
+  const listed = () => [value].flat().map((v) => String(v).trim().toLowerCase());
+
+  switch (type) {
+    case "time":
+      return holding(typeof value === "string" ? value.split(/[-–]/).map((v) => v.trim()) : bounds(value));
+    case "number":
+      return holding(node.op === "between" ? bounds(value).map(Number) : Number(value));
+    case "bool":
+      return holding(value === true || ["true", "yes"].includes(value));
+    case "weekday":
+      return holding(listed().map((day) => (day.startsWith("week") ? day.replace(/s$/, "") : day.slice(0, 3))));
+    case "choice": {
+      const choices = listed();
+      if (!/equals/.test(node.op)) return holding(choices);
+      // "Is a or b" has one box; "is one of" has one for each.
+      return choices.length === 1 ? holding(choices[0]) : { ...node, op: node.op === "equals" ? "in" : "not_in", value: choices };
+    }
+    default:
+      return node;
+  }
+}
+const bounds = (value) => (Array.isArray(value) ? value : [value.from, value.to]);
+
+export const clone = (value) => JSON.parse(JSON.stringify(value));
