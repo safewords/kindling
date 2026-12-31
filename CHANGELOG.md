@@ -5,8 +5,24 @@ What changed for somebody running kindling. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Every screen and component of the admin interface has stories**, with a
+  guide: `npm run storybook`. They are its tests too, and check that it can be
+  used with a keyboard, with a screen reader and on a phone.
+- The admin interface keeps its filters and tabs in the address, so a reload,
+  Back and a shared link keep them.
+- Leaving a page or closing a dialog with unsaved work asks first.
+
 ### Changed
 
+- Forgetting, pinning, booting once and restoring a policy revision say, before
+  they are confirmed, that a profile that installs erases everything on a
+  machine's disks. All but the last name the machines.
+- A machine that a filter hides is no longer selected, and one that a change to
+  many machines was refused for stays selected.
+- The configuration cannot be saved from one tab while the other has unsaved
+  changes. Saving one used to lose the other's.
 - Rainier is at `9a48cce`, from `48b3752`: a cached read survives its cache
   being down, a shutdown waits for the requests still being answered, a
   database, cache or queue password is hidden in every connection error, and
@@ -48,6 +64,20 @@ What changed for somebody running kindling. The format follows
 
 ### Fixed
 
+- **The admin interface no longer loses work or changes the wrong thing.**
+  Emptying the box of a secret deleted it. A policy that somebody else changed
+  during an edit was overwritten without a word. A slow answer to an older
+  question replaced a newer one. A condition written on the command line in one
+  of the shorter spellings was shown empty, and saving lost it. A cleared number
+  was saved as 0. A new profile with the name of an existing one replaced it.
+- **The admin interface says what is wrong.** A machine page said "not seen"
+  when the server was not answering, the overview said "degraded" while it was
+  loading and showed nothing at all when only the inventory was down, a wrong
+  token gave no reason, and one lost connection was reported several times.
+- **The admin interface can be used from the keyboard and with a screen
+  reader.** Dialogs have a name and take the keyboard, Escape closes only the
+  one on top, the text editors can be left with Escape and then Tab, and no
+  text is too faint to read. Nothing scrolls sideways on a phone.
 - **A policy change is no longer missed when it lands during a reload.** A
   reload that ran while the policy was being changed, from the command line or
   the admin interface, could leave the server on the old policy while it

@@ -136,6 +136,9 @@ dev server instead of the bundle. Stop it and the bundle comes back. A clone
 that has never run npm still serves — the page arrives unstyled rather than
 broken.
 
+`npm run storybook` shows every screen and component in every state, without a
+server. See [the stories and tests](docs/features/storybook.md).
+
 ```sh
 cargo run -- pxe:doctor         # everything that would silently not work
 cargo run -- pxe:test --mac=…   # what would this machine boot, and why
@@ -678,7 +681,8 @@ it. And keep the boot network to the machines that boot from it.
 ```
 ipxe/             this project's iPXE: pinned upstream, config, embedded script
 resources/
-  js/             the admin interface — Vue 3, one page per screen
+  js/             the admin interface — Vue 3, one page per screen; its tests
+                  and stories sit beside what they are about
   css/app.css     Tailwind 4, no CDN: boot networks are often offline
 src/
   pxe/            the domain — packets, rules, profiles, policy
@@ -694,6 +698,7 @@ src/
     console/      pxe:serve, pxe:rule, pxe:profile, pxe:policy, pxe:test, pxe:hosts, …
   config/         one module per concern, read from kindling.toml
   database/       migrations
+docs/features/    how a part of this repository works
 ```
 
 Everything in `pxe/` is a pure function of its inputs and is tested without a
@@ -711,6 +716,10 @@ its own trace, and — over real sockets on ephemeral ports — a TFTP transfer
 whose length is an exact multiple of the block size (the classic hang), path
 traversal in four spellings, RFC 7440 windowing, and a proxy DHCP exchange from
 `DISCOVER` to boot file.
+
+The admin interface has its own, which also check that it can be used with a
+keyboard and a screen reader: `npm run coverage`. They run before every commit;
+[the stories and tests](docs/features/storybook.md) says how.
 
 ## Licence
 
