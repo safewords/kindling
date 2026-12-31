@@ -1,0 +1,102 @@
+import { Meta } from "@storybook/addon-docs/blocks";
+
+<Meta title="Guide" />
+
+# kindling's admin interface
+
+kindling is a network boot server. Machines ask it what to start, and it answers from a policy of rules and
+profiles. This is the interface a person uses to see the machines, read the boot log, write the policy and change
+the settings. It is Vue 3 and Tailwind, dark only, and everything it does is a request to the server's JSON API.
+
+Every component and every page is here in each state it can be in, without a server.
+
+## Running it
+
+```sh
+npm ci
+npm run storybook        # http://localhost:6006
+npm run coverage         # every unit test and every story, with coverage
+npm run test:stories     # the stories alone
+npm run test             # the unit tests alone
+```
+
+The tests use the Google Chrome that is installed on your computer. Do not download a browser for them. To keep npm
+from fetching one, set `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`.
+
+The sidebar follows the interface: `App` is the header and what surrounds a page, `Pages` are the screens, `Policy`
+and `Machines` are what those two screens are made of, and `Parts` are used everywhere.
+
+## Writing a story
+
+A story is one state of one component. Its file sits beside the component: `LoadFailed.vue` and
+`LoadFailed.stories.js`. This one is the notice that appears when something could not be loaded:
+
+```js
+import { expect, fn } from "storybook/test";
+import LoadFailed from "./LoadFailed.vue";
+
+export default {
+  title: "Parts/LoadFailed",
+  component: LoadFailed,
+  args: { what: "the machines", error: new Error("This server is not answering. Is it still running?"), onRetry: fn() },
+};
+
+export const Default = {
+  play: async ({ canvas, userEvent, args }) => {
+    await expect(canvas.getByRole("alert")).toHaveTextContent(/Could not load the machines./);
+    await userEvent.click(canvas.getByRole("button", { name: "Try again" }));
+    await expect(args.onRetry).toHaveBeenCalledOnce();
+  },
+};
+```
+
+`play` runs after the story is drawn. It does what a person would do, then says what should have happened. Find
+things the way a person does, by their role and name, not by a class. `canvas` looks inside the story. A dialog or a
+notice is outside it, so import `screen` for those.
+
+Write one for each state that means something: with data, empty, loading, failed, refused, a very long name. When a
+phone looks different, add `globals: { viewport: { value: "phone320" } }`.
+
+## The made-up server
+
+Nothing leaves the browser. Requests are answered by `resources/js/test/fixtures/api.js`, in the shapes the
+server's own handlers write. A story changes an answer with `parameters.api`:
+
+```js
+import { fail, never, offline, ok } from "../../../.storybook/kit/mockApi.js";
+
+export const Failed = { parameters: { api: { "GET /api/hosts": () => fail(500, "could not open the database") } } };
+export const Loading = { parameters: { api: { "GET /api/hosts": never } } };
+export const ServerGone = { parameters: { api: { "GET /api/hosts": offline } } };
+export const Empty = { parameters: { api: { "GET /api/hosts": () => ok({ data: [], total: 0 }) } } };
+```
+
+`requests` from the same file is everything the story asked, so a story can check what was sent.
+
+The live feed is made up too. `sockets.at(-1).receive({ type: "host", data })` is the server saying that a machine
+changed, and `.drop()` is the connection being lost.
+
+`parameters.route` is the address of the page, `parameters.session` what the browser knows about the server, and
+`parameters.pages` turns on the real pages behind the links.
+
+Every address, name and serial number in a story is made up. Use `02:00:00:…` for a hardware address, `192.0.2.…`
+for an IP address and `example.com` for a name.
+
+## What fails a story
+
+- A check in `play` that is not met, or an error.
+- An accessibility finding: a control with no name, text too faint to read, a list that is not one.
+- A warning from Vue.
+- A request that nothing answers.
+- A page that scrolls sideways on a screen 320 pixels wide.
+
+Every line, branch and function of the interface has to be covered as well. The commit hook checks all of it, and
+refuses a commit that fails. `docs/features/storybook.md` has the details.
+
+## Adding a component
+
+1. Write `resources/js/components/Thing.vue`.
+2. Write `Thing.stories.js` beside it. A test fails while there is none.
+3. Give it a title in the group it belongs to, such as `Parts/Thing`.
+4. Look at it here, at phone width too, and use it with the keyboard alone.
+5. Run `npm run coverage`, then commit.

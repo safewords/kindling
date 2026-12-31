@@ -1,10 +1,15 @@
 <script setup>
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import ConfirmDialog from "./ConfirmDialog.vue";
+import Field from "./Field.vue";
+import LoadFailed from "./LoadFailed.vue";
 import Modal from "./Modal.vue";
+import StaleNotice from "./StaleNotice.vue";
 import ConditionBuilder from "./ConditionBuilder.vue";
 import ValueInput from "./ValueInput.vue";
 import { api } from "../lib/api.js";
-import { always, clone, describe, normalise } from "../lib/schema.js";
+import { count } from "../lib/format.js";
+import { always, clone, describe, editable, normalise } from "../lib/schema.js";
 import { notify } from "../lib/toast.js";
 
 /**
@@ -23,8 +28,10 @@ const props = defineProps({
   seed: { type: Object, default: null },
   policy: { type: Object, required: true },
   saving: { type: Boolean, default: false },
+  /** The policy changed elsewhere while this was open. */
+  stale: { type: Boolean, default: false },
 });
-const emit = defineEmits(["close", "save", "new-profile"]);
+const emit = defineEmits(["close", "save", "new-profile", "reload"]);
 
 const isNew = computed(() => !props.rule);
 const STEPS = [
@@ -58,6 +65,16 @@ function blank() {
   };
 }
 
+/**
+ * A stored condition can be a single test, or a `not`. The steps edit a group,
+ * and one that is not a group by the time it is saved would be taken for an
+ * empty one and dropped.
+ */
+const grouped = (stored) => {
+  const node = editable(stored);
+  return "all" in node || "any" in node ? node : { all: [node] };
+};
+
 /** A stored rule as the wizard's working copy. */
 function toDraft(rule) {
   const r = clone(rule || {});
@@ -69,8 +86,8 @@ function toDraft(rule) {
     tag: r.tag || [],
     remove_tags: r.remove_tags || [],
     set: Object.entries(r.set || {}).map(([key, value]) => ({ key, value })),
-    when: r.when || always(),
-    unless: r.unless || null,
+    when: r.when ? grouped(r.when) : always(),
+    unless: r.unless ? grouped(r.unless) : null,
     stop: r.stop ?? null,
   };
 }
@@ -81,11 +98,11 @@ const payload = computed(() => {
   const rule = {
     name: d.name.trim(),
     enabled: d.enabled,
-    priority: Number(d.priority) || 0,
+    priority: Number(d.priority),
     when: normalise(d.when),
   };
   if (d.description.trim()) rule.description = d.description.trim();
-  if (d.unless && (d.unless.all?.length || d.unless.any?.length)) rule.unless = normalise(d.unless);
+  if (d.unless && (d.unless.all || d.unless.any).length) rule.unless = normalise(d.unless);
   if (d.profile) rule.profile = d.profile;
   if (d.tag.length) rule.tag = d.tag;
   if (d.remove_tags.length) rule.remove_tags = d.remove_tags;
@@ -99,10 +116,15 @@ watch(
   () => [props.rule, props.seed],
   () => {
     draft.value = toDraft(props.rule || props.seed);
-    if (props.seed && !props.rule) draft.value.name = `${props.seed.name || "rule"}-copy`;
+    if (props.seed && !props.rule) draft.value.name = `${props.seed.name}-copy`;
   },
   { immediate: true },
 );
+
+// --- what closing would lose ---
+const typed = computed(() => JSON.stringify(payload.value));
+const opened = ref(typed.value);
+const unsaved = computed(() => typed.value !== opened.value);
 
 // --- starters ---
 const templates = ref([]);
@@ -114,7 +136,7 @@ onMounted(async () => {
   }
 });
 
-const t = (fact, op, value) => (value === undefined ? { fact, op } : { fact, op, value });
+const t = (fact, op, value) => ({ fact, op, value });
 const STARTERS = [
   {
     name: "Blank rule",
@@ -187,13 +209,15 @@ const STARTERS = [
 ];
 
 function start(template) {
-  const name = draft.value.name;
-  draft.value = toDraft({ ...template.rule, name: template.rule.name || name });
-  step.value = "who";
+  const untouched = !unsaved.value;
+  draft.value = toDraft({ ...template.rule, name: draft.value.name });
+  // Picking a starter and changing your mind is not work worth asking about.
+  if (untouched) opened.value = typed.value;
+  go("who");
 }
 
 // --- actions ---
-const profiles = computed(() => props.policy.profiles || []);
+const profiles = computed(() => props.policy.profiles);
 const chosenProfile = computed(() => profiles.value.find((p) => p.name === draft.value.profile));
 const stopsByDefault = computed(() => Boolean(draft.value.profile));
 const addVar = () => draft.value.set.push({ key: "", value: "" });
@@ -218,9 +242,7 @@ function addToWhen(test) {
 
 // --- ordering ---
 const ordered = computed(() => props.policy.rules.filter((r) => r.name !== props.rule?.name));
-function placeAbove(name) {
-  const index = ordered.value.findIndex((r) => r.name === name);
-  if (index < 0) return;
+function placeAbove(index) {
   const target = ordered.value[index].priority;
   const above = index > 0 ? ordered.value[index - 1].priority : target + 20;
   draft.value.priority = above - target > 1 ? Math.floor((above + target) / 2) : target + 1;
@@ -229,58 +251,92 @@ function placeAbove(name) {
 // --- live checking ---
 const check = ref({ ok: null, problems: [], focus: null, checking: false });
 let timer = null;
+let asked = 0;
+onBeforeUnmount(() => clearTimeout(timer));
 watch(
-  payload,
+  () => [payload.value, props.policy],
   () => {
     clearTimeout(timer);
     check.value.checking = true;
+    const mine = ++asked;
     timer = setTimeout(async () => {
-      if (!payload.value.name) {
-        check.value = { ok: false, problems: ["The rule needs a name (step “Name & order”)."], focus: null, checking: false };
-        return;
-      }
-      try {
-        const outcome = await api.validatePolicy({ rule: payload.value, original: props.rule?.name });
-        check.value = { ok: outcome.ok, problems: outcome.problems || [], focus: outcome.focus, checking: false };
-      } catch (e) {
-        check.value = { ok: false, problems: [e.message], focus: null, checking: false };
-      }
+      const answer = await checked();
+      // A slow answer about an older draft says nothing about this one.
+      if (mine === asked) check.value = { ...answer, checking: false };
     }, 300);
   },
   { deep: true, immediate: true },
 );
 
+/** The name is asked for beside the Save button, not as a problem from the first step on. */
+const missing = computed(() => (payload.value.name ? "" : "Name the rule on “Name & order” to save it."));
+
+async function checked() {
+  if (missing.value) return { ok: false, problems: [], focus: null };
+  const names = draft.value.set.map((v) => v.key.trim()).filter(Boolean);
+  const twice = names.find((name, i) => names.indexOf(name) !== i);
+  if (twice) return { ok: false, problems: [`The variable ${twice} is set twice. Keep one of them.`], focus: null };
+  try {
+    const outcome = await api.validatePolicy({ rule: payload.value, original: props.rule?.name });
+    return { ok: outcome.ok, problems: outcome.problems || [], focus: outcome.focus };
+  } catch (e) {
+    return { ok: false, problems: [e.message], focus: null };
+  }
+}
+
 // --- impact ---
 const impact = ref(null);
+const impactFailed = ref(null);
 const previewing = ref(false);
+let previews = 0;
 async function runPreview() {
-  if (!payload.value.name) return;
+  const mine = ++previews;
   previewing.value = true;
+  impact.value = null;
+  impactFailed.value = null;
   try {
-    impact.value = await api.previewPolicy({ rule: payload.value, original: props.rule?.name });
+    // The effect does not depend on what the rule is called, so it is worked
+    // out for one that has no name yet too.
+    const rule = { ...payload.value, name: payload.value.name || "this-rule" };
+    const answer = await api.previewPolicy({ rule, original: props.rule?.name });
+    if (mine === previews) impact.value = answer;
   } catch (e) {
-    notify.error(e);
-  } finally {
-    previewing.value = false;
+    if (mine === previews) impactFailed.value = e;
   }
+  if (mine === previews) previewing.value = false;
 }
 watch(step, (now) => now === "review" && runPreview());
 
 // --- saving ---
-const canSave = computed(() => check.value.ok && !check.value.checking && !props.saving);
-const next = () => (step.value = STEPS[Math.min(stepIndex.value + 1, STEPS.length - 1)][0]);
-const back = () => (step.value = STEPS[Math.max(stepIndex.value - 1, isNew.value ? 0 : 1)][0]);
+// Not while a check is on its way, which leaving a half-typed box starts: the
+// click that left it would land on a button that had just been turned off. The
+// server checks what it is sent.
+const canSave = computed(() => !missing.value && (check.value.ok || check.value.checking) && !props.saving);
+const next = () => go(STEPS[stepIndex.value + 1][0]);
+const back = () => go(STEPS[stepIndex.value - 1][0]);
 
+/** The button that was pressed may not be on the next step, so the step itself takes the keyboard. */
+const panel = ref(null);
+async function go(key) {
+  step.value = key;
+  await nextTick();
+  panel.value.focus();
+}
+
+/** What the starter being saved is called, or null while nobody is saving one. */
+const templateName = ref(null);
 const savingTemplate = ref(false);
+const replaces = computed(() => templates.value.some((x) => x.name === templateName.value?.trim()));
 async function saveAsTemplate() {
-  const name = window.prompt("Save these conditions and actions as a wizard starter called:", draft.value.name || "");
-  if (!name) return;
+  const name = templateName.value.trim();
+  if (!name || savingTemplate.value) return;
   savingTemplate.value = true;
   try {
     const { name: _ignored, ...rule } = payload.value;
     await api.saveTemplate({ name, description: draft.value.description || undefined, category: "saved", rule });
     templates.value = (await api.templates()).data;
     notify.ok(`Saved the starter “${name}”.`);
+    templateName.value = null;
   } catch (e) {
     notify.error(e);
   } finally {
@@ -288,18 +344,27 @@ async function saveAsTemplate() {
   }
 }
 
-async function forgetTemplate(template) {
+/** The saved starter somebody has asked to delete. */
+const deleting = ref(null);
+const busyDeleting = ref(false);
+async function forgetTemplate() {
+  const { id } = deleting.value;
+  busyDeleting.value = true;
   try {
-    await api.deleteTemplate(template.id);
-    templates.value = templates.value.filter((x) => x.id !== template.id);
+    await api.deleteTemplate(id);
+    templates.value = templates.value.filter((x) => x.id !== id);
+    deleting.value = null;
   } catch (e) {
     notify.error(e);
+  } finally {
+    busyDeleting.value = false;
   }
 }
 
 const input =
-  "mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-200 outline-none focus:border-sky-500/60";
-const label = "block text-xs uppercase tracking-wide text-slate-500";
+  "mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-200 focus:border-sky-500/60";
+const label = "text-xs uppercase tracking-wide text-slate-500";
+const pill = "rounded-lg border border-slate-700 px-3 py-1.5 text-slate-300 hover:border-slate-500";
 </script>
 
 <template>
@@ -307,314 +372,326 @@ const label = "block text-xs uppercase tracking-wide text-slate-500";
     wide
     :title="isNew ? 'New rule' : `Rule: ${rule.name}`"
     subtitle="Built step by step; checked against the running policy as you go. Nothing is stored until you save."
+    :unsaved="unsaved"
     @close="emit('close')"
   >
+    <StaleNotice v-if="stale" class="mb-4" action="Load their change and keep mine" @load="emit('reload')">
+      Somebody else changed the policy while this was open. Saving is refused until you load their change.
+    </StaleNotice>
+
     <!-- Steps -->
-    <nav class="-mt-1 mb-5 flex flex-wrap gap-1">
+    <nav aria-label="Steps" class="-mt-1 mb-5 flex flex-wrap gap-1">
       <button
         v-for="([key, title], i) in visibleSteps"
         :key="key"
+        :aria-current="step === key ? 'step' : undefined"
         class="flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors"
         :class="
           step === key
-            ? 'border-sky-500/60 bg-sky-500/15 text-sky-100'
+            ? 'border-sky-500/60 bg-sky-500/15 font-semibold text-sky-100'
             : 'border-slate-700 text-slate-400 hover:border-slate-500 hover:text-slate-200'
         "
         @click="step = key"
       >
-        <span class="font-mono text-[10px] text-slate-500">{{ i + 1 }}</span>
+        <span class="font-mono text-xs">{{ i + 1 }}</span>
         {{ title }}
       </button>
     </nav>
 
-    <!-- 1. Start -->
-    <section v-if="step === 'start'" class="space-y-4">
-      <p class="text-sm text-slate-400">Pick a starting point. Everything it fills in can be changed on the next steps.</p>
-      <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-        <button
-          v-for="starter in STARTERS"
-          :key="starter.name"
-          class="rounded-lg border border-slate-800 bg-slate-950/40 px-3 py-2.5 text-left hover:border-sky-500/50 hover:bg-sky-500/5"
-          @click="start(starter)"
-        >
-          <div class="text-sm font-medium text-slate-100">{{ starter.name }}</div>
-          <div class="mt-0.5 text-xs text-slate-500">{{ starter.description }}</div>
-        </button>
-      </div>
-
-      <div v-if="templates.length">
-        <h3 class="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">Your saved starters</h3>
+    <div ref="panel" role="group" tabindex="-1" :aria-label="STEPS[stepIndex][1]">
+      <!-- 1. Start -->
+      <section v-if="step === 'start'" class="space-y-4">
+        <p class="text-sm text-slate-400">Pick a starting point. Everything it fills in can be changed on the next steps.</p>
         <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          <div
-            v-for="template in templates"
-            :key="template.id"
-            class="group relative rounded-lg border border-slate-800 bg-slate-950/40 hover:border-emerald-500/50"
-          >
-            <button class="w-full px-3 py-2.5 text-left" @click="start(template)">
-              <div class="text-sm font-medium text-slate-100">{{ template.name }}</div>
-              <div class="mt-0.5 text-xs text-slate-500">
-                {{ template.description || describe(template.rule.when) }}
-              </div>
-            </button>
-            <button
-              class="absolute right-2 top-2 hidden text-xs text-slate-600 hover:text-rose-400 group-hover:block"
-              title="Forget this starter"
-              @click="forgetTemplate(template)"
-            >
-              ✕
-            </button>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 2. Which machines -->
-    <section v-else-if="step === 'who'" class="space-y-3">
-      <p class="text-sm text-slate-400">
-        Which machines this rule is about. Combine conditions with <b>all of</b> / <b>any of</b> groups, and
-        negate any of them with <b>not</b>.
-      </p>
-      <ConditionBuilder v-model="draft.when" empty-hint="every machine — a catch-all" />
-    </section>
-
-    <!-- 3. What happens -->
-    <section v-else-if="step === 'what'" class="space-y-5">
-      <div>
-        <label :class="label">Boot</label>
-        <div class="mt-1 flex gap-2">
-          <select v-model="draft.profile" :class="[input, 'mt-0']">
-            <option value="">— nothing: this rule only tags or sets variables —</option>
-            <option v-for="p in profiles" :key="p.name" :value="p.name">{{ p.name }} — {{ p.label }} ({{ p.kind }})</option>
-          </select>
           <button
-            class="shrink-0 rounded-lg border border-slate-700 px-3 text-xs text-slate-300 hover:border-slate-500"
-            @click="emit('new-profile')"
+            v-for="starter in STARTERS"
+            :key="starter.name"
+            class="rounded-lg border border-slate-800 bg-slate-950/40 px-3 py-2.5 text-left hover:border-sky-500/50 hover:bg-sky-500/5"
+            @click="start(starter)"
           >
-            New profile…
+            <span class="block text-sm font-medium text-slate-100">{{ starter.name }}</span>
+            <span class="mt-0.5 block text-xs text-slate-500">{{ starter.description }}</span>
           </button>
         </div>
-        <p v-if="chosenProfile?.body?.description" class="mt-1 text-xs text-amber-300/80">
-          {{ chosenProfile.body.description }}
-        </p>
-      </div>
 
-      <div class="grid gap-4 sm:grid-cols-2">
-        <div>
-          <label :class="label">Add tags</label>
-          <div class="mt-1 flex"><ValueInput v-model="draft.tag" fact="tag" op="has_any" /></div>
-          <p class="mt-1 text-[11px] text-slate-600">Kept on the machine in the inventory, and seen by every later rule.</p>
-        </div>
-        <div>
-          <label :class="label">Remove tags</label>
-          <div class="mt-1 flex"><ValueInput v-model="draft.remove_tags" fact="tag" op="has_any" /></div>
-          <p class="mt-1 text-[11px] text-slate-600">Taken off the machine — e.g. clear `reimage` once it has been done.</p>
-        </div>
-      </div>
-
-      <div>
-        <div class="flex items-baseline justify-between">
-          <label :class="label">Set variables</label>
-          <button class="text-xs text-sky-300 hover:text-sky-200" @click="addVar">+ variable</button>
-        </div>
-        <p class="mt-1 text-[11px] text-slate-600">
-          Later rules can test them (fact <i>Variable</i>), and profiles can use them as
-          <code class="text-slate-400" v-pre>{{ var.name }}</code> in a kernel line or script.
-        </p>
-        <div v-for="(v, i) in draft.set" :key="i" class="mt-2 flex items-center gap-2">
-          <input v-model="v.key" placeholder="role" class="w-40 rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs outline-none" />
-          <span class="text-slate-600">=</span>
-          <input v-model="v.value" placeholder="storage" class="flex-1 rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs outline-none" />
-          <button class="text-xs text-slate-600 hover:text-rose-400" @click="draft.set.splice(i, 1)">✕</button>
-        </div>
-      </div>
-
-      <div>
-        <label :class="label">After this rule fires</label>
-        <div class="mt-1 flex flex-wrap gap-2 text-xs">
-          <button
-            v-for="[value, text] in [[null, `default (${stopsByDefault ? 'stop' : 'carry on'})`], [true, 'stop evaluating'], [false, 'carry on to later rules']]"
-            :key="String(value)"
-            class="rounded-lg border px-3 py-1.5"
-            :class="draft.stop === value ? 'border-sky-500/60 bg-sky-500/15 text-sky-100' : 'border-slate-700 text-slate-400 hover:border-slate-500'"
-            @click="draft.stop = value"
-          >
-            {{ text }}
-          </button>
-        </div>
-        <p class="mt-1 text-[11px] text-slate-600">
-          A rule that chooses a profile stops by default, and one that only tags carries on so tags compose. The first
-          rule to choose a profile wins either way.
-        </p>
-      </div>
-    </section>
-
-    <!-- 4. Exceptions and timing -->
-    <section v-else-if="step === 'except'" class="space-y-5">
-      <div>
-        <label class="flex items-center gap-2 text-sm text-slate-200">
-          <input v-model="hasUnless" type="checkbox" class="accent-sky-400" />
-          Except when…
-        </label>
-        <p class="mt-1 text-xs text-slate-500">
-          If this holds, the rule does not fire even though the machine matched — “every Dell except the two in the
-          corner”. The test trace calls it <i>excluded</i>.
-        </p>
-        <div v-if="draft.unless" class="mt-3">
-          <ConditionBuilder v-model="draft.unless" />
-        </div>
-      </div>
-
-      <div>
-        <h3 :class="label">Only at certain times</h3>
-        <p class="mt-1 text-xs text-slate-500">
-          Adds a condition to “Which machines”. Times are UTC shifted by the policy's timezone offset
-          ({{ policy.settings.timezone_offset_minutes || 0 }} minutes).
-        </p>
-        <div class="mt-2 flex flex-wrap gap-2 text-xs">
-          <button class="rounded-lg border border-slate-700 px-3 py-1.5 text-slate-300 hover:border-slate-500" @click="addToWhen(t('time', 'between', ['22:00', '06:00']))">
-            + overnight window
-          </button>
-          <button class="rounded-lg border border-slate-700 px-3 py-1.5 text-slate-300 hover:border-slate-500" @click="addToWhen(t('weekday', 'in', ['weekend']))">
-            + weekends only
-          </button>
-          <button class="rounded-lg border border-slate-700 px-3 py-1.5 text-slate-300 hover:border-slate-500" @click="addToWhen(t('weekday', 'in', ['weekday']))">
-            + weekdays only
-          </button>
-          <button class="rounded-lg border border-slate-700 px-3 py-1.5 text-slate-300 hover:border-slate-500" @click="addToWhen(t('boot_count', 'lte', 2))">
-            + at most N attempts
-          </button>
-        </div>
-        <p class="mt-2 text-xs text-slate-500">Currently: {{ describe(draft.when) }}</p>
-      </div>
-    </section>
-
-    <!-- 5. Name and order -->
-    <section v-else-if="step === 'order'" class="space-y-4">
-      <div class="grid gap-4 sm:grid-cols-2">
-        <div>
-          <label :class="label">Name</label>
-          <input v-model="draft.name" placeholder="image-new-machines" :class="[input, 'font-mono']" />
-          <p class="mt-1 text-[11px] text-slate-600">What the boot log says fired — make it something somebody can act on.</p>
-        </div>
-        <div>
-          <label :class="label">Priority</label>
-          <input v-model.number="draft.priority" type="number" :class="[input, 'font-mono']" />
-          <p class="mt-1 text-[11px] text-slate-600">Higher runs first; ties keep the order they were added in.</p>
-        </div>
-      </div>
-      <div>
-        <label :class="label">Why this rule exists</label>
-        <input v-model="draft.description" placeholder="Anything that has never booted here gets provisioned." :class="input" />
-      </div>
-      <label class="flex items-center gap-2 text-sm text-slate-300">
-        <input v-model="draft.enabled" type="checkbox" class="accent-sky-400" />
-        Enabled
-      </label>
-
-      <div class="rounded-lg border border-slate-800">
-        <div class="border-b border-slate-800 px-3 py-2 text-xs text-slate-500">
-          Evaluation order — click a rule to run just before it.
-        </div>
-        <div class="max-h-64 overflow-y-auto">
-          <template v-for="(r, i) in ordered" :key="r.name">
+        <div v-if="templates.length">
+          <h3 class="mb-2 text-xs font-semibold tracking-wider text-slate-400 uppercase">Your saved starters</h3>
+          <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             <div
-              v-if="check.focus && check.focus.position === i"
-              class="border-y border-sky-500/40 bg-sky-500/10 px-3 py-1.5 font-mono text-xs text-sky-200"
+              v-for="template in templates"
+              :key="template.id"
+              class="flex items-start rounded-lg border border-slate-800 bg-slate-950/40 hover:border-emerald-500/50"
             >
-              {{ draft.priority }} · {{ draft.name || "this rule" }} ← here
+              <button class="min-w-0 flex-1 px-3 py-2.5 text-left" @click="start(template)">
+                <span class="block text-sm font-medium break-words text-slate-100">{{ template.name }}</span>
+                <span class="mt-0.5 block text-xs break-words text-slate-500">
+                  {{ template.description || describe(template.rule.when || always()) }}
+                </span>
+              </button>
+              <button
+                class="m-1 text-xs text-slate-400 hover:text-rose-400"
+                :aria-label="`Delete the starter ${template.name}`"
+                @click="deleting = template"
+              >
+                ✕
+              </button>
             </div>
-            <button
-              class="flex w-full items-baseline gap-3 px-3 py-1 text-left font-mono text-xs hover:bg-slate-800/60"
-              :class="r.enabled ? 'text-slate-300' : 'text-slate-600'"
-              @click="placeAbove(r.name)"
-            >
-              <span class="w-12 text-right text-slate-600">{{ r.priority }}</span>
-              {{ r.name }}
-            </button>
-          </template>
-          <div
-            v-if="check.focus && check.focus.position >= ordered.length"
-            class="border-y border-sky-500/40 bg-sky-500/10 px-3 py-1.5 font-mono text-xs text-sky-200"
-          >
-            {{ draft.priority }} · {{ draft.name || "this rule" }} ← here
           </div>
         </div>
-      </div>
-    </section>
+      </section>
 
-    <!-- 6. Review -->
-    <section v-else-if="step === 'review'" class="space-y-4">
-      <div class="rounded-lg border border-slate-800 bg-slate-950/40 p-4 text-sm leading-relaxed text-slate-300">
-        <p>
-          <b class="font-mono text-slate-100">{{ draft.name || "(unnamed)" }}</b>
-          <span class="text-slate-500"> (priority {{ draft.priority }}{{ draft.enabled ? "" : ", disabled" }})</span>
+      <!-- 2. Which machines -->
+      <section v-else-if="step === 'who'" class="space-y-3">
+        <p class="text-sm text-slate-400">
+          Which machines this rule is about. Combine conditions with <b>all of</b> / <b>any of</b> groups, and
+          negate any of them with <b>not</b>.
         </p>
-        <p class="mt-1"><span class="text-slate-500">When</span> {{ describe(draft.when) }}</p>
-        <p v-if="draft.unless"><span class="text-slate-500">unless</span> {{ describe(draft.unless) }}</p>
-        <ul class="mt-1 list-inside list-disc text-slate-400">
-          <li v-if="draft.profile">boot <code class="text-sky-300">{{ draft.profile }}</code></li>
-          <li v-if="draft.tag.length">add tags <code class="text-emerald-300">{{ draft.tag.join(", ") }}</code></li>
-          <li v-if="draft.remove_tags.length">remove tags <code class="text-rose-300">{{ draft.remove_tags.join(", ") }}</code></li>
-          <li v-for="v in draft.set.filter((v) => v.key)" :key="v.key">set <code>{{ v.key }} = {{ v.value }}</code></li>
-          <li>then {{ (draft.stop ?? stopsByDefault) ? "stop" : "carry on" }}</li>
-        </ul>
-        <p v-if="check.focus" class="mt-2 text-xs text-slate-500">
-          Runs {{ check.focus.position + 1 }} of {{ check.focus.of }}<template v-if="check.focus.after">, after
-          <code>{{ check.focus.after }}</code></template><template v-if="check.focus.before">, before <code>{{ check.focus.before }}</code></template>.
-        </p>
-      </div>
+        <ConditionBuilder v-model="draft.when" empty-hint="every machine: a catch-all" />
+      </section>
 
-      <div>
-        <div class="mb-2 flex items-center gap-3">
-          <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Effect on known machines</h3>
-          <button class="text-xs text-sky-300 hover:text-sky-200" :disabled="previewing" @click="runPreview">
-            {{ previewing ? "checking…" : "refresh" }}
-          </button>
+      <!-- 3. What happens -->
+      <section v-else-if="step === 'what'" class="space-y-5">
+        <Field v-slot="field" label="Boot">
+          <div class="mt-1 flex flex-wrap gap-2 sm:flex-nowrap">
+            <select v-bind="field" v-model="draft.profile" :class="[input, 'mt-0']">
+              <option value="">— nothing: this rule only tags or sets variables —</option>
+              <option v-for="p in profiles" :key="p.name" :value="p.name">{{ p.name }} — {{ p.label }} ({{ p.kind }})</option>
+            </select>
+            <button
+              class="shrink-0 rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-300 hover:border-slate-500"
+              @click="emit('new-profile')"
+            >
+              New profile…
+            </button>
+          </div>
+          <p v-if="chosenProfile?.body.description" class="mt-1 text-xs text-amber-300">{{ chosenProfile.body.description }}</p>
+        </Field>
+
+        <div class="grid gap-4 sm:grid-cols-2">
+          <div>
+            <span :class="label">Add tags</span>
+            <div class="mt-1 flex"><ValueInput v-model="draft.tag" fact="tag" op="has_any" label="Add tags" /></div>
+            <p class="mt-1 text-xs text-slate-600">Kept on the machine in the inventory, and seen by every later rule.</p>
+          </div>
+          <div>
+            <span :class="label">Remove tags</span>
+            <div class="mt-1 flex"><ValueInput v-model="draft.remove_tags" fact="tag" op="has_any" label="Remove tags" /></div>
+            <p class="mt-1 text-xs text-slate-600">Taken off the machine. For example, clear <code>reimage</code> once it has been done.</p>
+          </div>
         </div>
-        <div v-if="impact && impact.ok" class="rounded-lg border border-slate-800">
-          <p class="px-3 py-2 text-xs text-slate-400">
-            Of {{ impact.hosts }} machine{{ impact.hosts === 1 ? "" : "s" }} in the inventory, this rule fires for
-            <b class="text-slate-100">{{ impact.fires }}</b>, and
-            <b :class="impact.changes ? 'text-amber-300' : 'text-slate-100'">{{ impact.changes }}</b>
-            would boot something different.
+
+        <div role="group" aria-label="Variables to set">
+          <div class="flex items-baseline justify-between">
+            <span :class="label">Set variables</span>
+            <button class="text-xs text-sky-300 hover:text-sky-200" @click="addVar">+ variable</button>
+          </div>
+          <p class="mt-1 text-xs text-slate-600">
+            Later rules can test them (fact <i>Variable</i>), and profiles can use them as
+            <code v-pre class="text-slate-400">{{ var.name }}</code> in a kernel line or script.
           </p>
-          <table v-if="impact.rows.length" class="w-full text-xs">
-            <tr v-for="row in impact.rows" :key="row.mac" class="border-t border-slate-800/70">
-              <td class="px-3 py-1 font-mono text-slate-300">{{ row.mac }}</td>
-              <td class="px-3 py-1 text-slate-500">{{ row.hostname || row.product || row.vendor || "" }}</td>
-              <td class="px-3 py-1 font-mono">
-                <span class="text-slate-500">{{ row.before || "nothing" }}</span>
-                <template v-if="row.changed"> → <span class="text-amber-300">{{ row.after || "nothing" }}</span></template>
-              </td>
-              <td class="px-3 py-1 text-[11px] text-slate-600">
-                <span v-if="row.overridden" class="text-violet-300/80">pinned — rules do not decide it</span>
-                <span v-else-if="!row.fires">changes because of order</span>
-              </td>
-            </tr>
-          </table>
+          <div v-for="(v, i) in draft.set" :key="i" class="mt-2 flex items-center gap-2">
+            <input v-model="v.key" :aria-label="`Variable ${i + 1}: name`" placeholder="role" class="w-24 rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs sm:w-40" />
+            <span class="text-slate-600">=</span>
+            <input v-model="v.value" :aria-label="`Variable ${i + 1}: value`" placeholder="storage" class="min-w-0 flex-1 rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs" />
+            <button class="text-xs text-slate-400 hover:text-rose-400" :aria-label="`Remove variable ${i + 1}`" @click="draft.set.splice(i, 1)">✕</button>
+          </div>
         </div>
-        <p v-else-if="impact && !impact.ok" class="text-xs text-rose-300">Fix the problems below to see the effect.</p>
-      </div>
-    </section>
 
-    <!-- Problems, on every step -->
-    <div
-      v-if="check.ok === false && check.problems.length && step !== 'start'"
-      class="mt-4 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
-    >
-      <div v-for="problem in check.problems" :key="problem">{{ problem }}</div>
+        <div role="group" aria-label="After this rule fires">
+          <span :class="label">After this rule fires</span>
+          <div class="mt-1 flex flex-wrap gap-2 text-xs">
+            <button
+              v-for="[value, text] in [[null, `default (${stopsByDefault ? 'stop' : 'carry on'})`], [true, 'stop evaluating'], [false, 'carry on to later rules']]"
+              :key="String(value)"
+              class="rounded-lg border px-3 py-1.5"
+              :aria-pressed="draft.stop === value"
+              :class="draft.stop === value ? 'border-sky-500/60 bg-sky-500/15 text-sky-100' : 'border-slate-700 text-slate-400 hover:border-slate-500'"
+              @click="draft.stop = value"
+            >
+              {{ text }}
+            </button>
+          </div>
+          <p class="mt-1 text-xs text-slate-600">
+            A rule that chooses a profile stops by default, and one that only tags carries on so tags compose. The first
+            rule to choose a profile wins either way.
+          </p>
+        </div>
+      </section>
+
+      <!-- 4. Exceptions and timing -->
+      <section v-else-if="step === 'except'" class="space-y-5">
+        <div>
+          <label class="flex items-center gap-2 text-sm text-slate-200">
+            <input v-model="hasUnless" type="checkbox" class="size-6 accent-sky-400" />
+            Except when…
+          </label>
+          <p class="mt-1 text-xs text-slate-500">
+            If this holds, the rule does not fire even though the machine matched: “every Dell except the two in the
+            corner”. The test trace calls it <i>excluded</i>.
+          </p>
+          <div v-if="draft.unless" class="mt-3">
+            <ConditionBuilder v-model="draft.unless" empty-hint="no exception: add a condition, or untick the box" />
+          </div>
+        </div>
+
+        <div>
+          <h3 :class="label">Only at certain times</h3>
+          <p class="mt-1 text-xs text-slate-500">
+            Adds a condition to “Which machines”. Times are UTC shifted by the policy's timezone offset
+            ({{ count(policy.settings.timezone_offset_minutes, "minute") }}).
+          </p>
+          <div class="mt-2 flex flex-wrap gap-2 text-xs">
+            <button :class="pill" @click="addToWhen(t('time', 'between', ['22:00', '06:00']))">+ overnight window</button>
+            <button :class="pill" @click="addToWhen(t('weekday', 'in', ['weekend']))">+ weekends only</button>
+            <button :class="pill" @click="addToWhen(t('weekday', 'in', ['weekday']))">+ weekdays only</button>
+            <button :class="pill" @click="addToWhen(t('boot_count', 'lte', 2))">+ at most 3 attempts</button>
+          </div>
+          <p role="status" class="mt-2 text-xs break-words text-slate-500">Currently: {{ describe(draft.when) }}</p>
+        </div>
+      </section>
+
+      <!-- 5. Name and order -->
+      <section v-else-if="step === 'order'" class="space-y-4">
+        <div class="grid gap-4 sm:grid-cols-2">
+          <Field v-slot="field" label="Name" hint="What the boot log says fired. Make it something somebody can act on.">
+            <input v-bind="field" v-model="draft.name" placeholder="image-new-machines" :class="[input, 'font-mono']" />
+          </Field>
+          <Field v-slot="field" label="Priority" hint="Higher runs first; ties keep the order they were added in.">
+            <input v-bind="field" v-model.number="draft.priority" type="number" :class="[input, 'font-mono']" />
+          </Field>
+        </div>
+        <Field v-slot="field" label="Why this rule exists">
+          <input v-bind="field" v-model="draft.description" placeholder="Anything that has never booted here gets provisioned." :class="input" />
+        </Field>
+        <label class="flex items-center gap-2 text-sm text-slate-300">
+          <input v-model="draft.enabled" type="checkbox" class="size-6 accent-sky-400" />
+          Enabled
+        </label>
+
+        <div class="rounded-lg border border-slate-800">
+          <div class="border-b border-slate-800 px-3 py-2 text-xs text-slate-500">
+            Evaluation order. Click a rule to run just before it.
+          </div>
+          <div class="max-h-64 overflow-y-auto">
+            <template v-for="(r, i) in ordered" :key="r.name">
+              <div v-if="check.focus?.position === i" class="border-y border-sky-500/40 bg-sky-500/10 px-3 py-1.5 font-mono text-xs break-all text-sky-200">
+                {{ draft.priority }} · {{ draft.name }} ← here
+              </div>
+              <button
+                class="flex w-full items-baseline gap-3 px-3 py-1 text-left font-mono text-xs hover:bg-slate-800/60"
+                :class="r.enabled ? 'text-slate-300' : 'text-slate-600'"
+                @click="placeAbove(i)"
+              >
+                <span class="w-12 shrink-0 text-right text-slate-600">{{ r.priority }}</span>
+                <span class="min-w-0 break-all">{{ r.name }}{{ r.enabled ? "" : " (off)" }}</span>
+              </button>
+            </template>
+            <div v-if="check.focus?.position === ordered.length" class="border-y border-sky-500/40 bg-sky-500/10 px-3 py-1.5 font-mono text-xs break-all text-sky-200">
+              {{ draft.priority }} · {{ draft.name }} ← here
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. Review -->
+      <section v-else class="space-y-4">
+        <div class="rounded-lg border border-slate-800 bg-slate-950/40 p-4 text-sm leading-relaxed break-words text-slate-300">
+          <p>
+            <b class="font-mono text-slate-100">{{ draft.name || "(no name yet)" }}</b>
+            <span class="text-slate-500"> (priority {{ draft.priority }}{{ draft.enabled ? "" : ", turned off" }})</span>
+          </p>
+          <p class="mt-1"><span class="text-slate-500">When</span> {{ describe(draft.when) }}</p>
+          <p v-if="payload.unless"><span class="text-slate-500">unless</span> {{ describe(payload.unless) }}</p>
+          <ul class="mt-1 list-inside list-disc text-slate-400">
+            <li v-if="draft.profile">boot <code class="text-sky-300">{{ draft.profile }}</code></li>
+            <li v-if="draft.tag.length">add tags <code class="text-emerald-300">{{ draft.tag.join(", ") }}</code></li>
+            <li v-if="draft.remove_tags.length">remove tags <code class="text-rose-300">{{ draft.remove_tags.join(", ") }}</code></li>
+            <li v-for="(value, key) in payload.set" :key="key">set <code>{{ key }} = {{ value }}</code></li>
+            <li>then {{ (draft.stop ?? stopsByDefault) ? "stop" : "carry on" }}</li>
+          </ul>
+          <p v-if="check.focus" class="mt-2 text-xs text-slate-500">
+            Runs {{ check.focus.position + 1 }} of {{ check.focus.of }}<template v-if="check.focus.after">, after
+            <code>{{ check.focus.after }}</code></template><template v-if="check.focus.before">, before <code>{{ check.focus.before }}</code></template>.
+          </p>
+        </div>
+
+        <div>
+          <div class="mb-2 flex items-center gap-3">
+            <h3 class="text-xs font-semibold tracking-wider text-slate-400 uppercase">Effect on known machines</h3>
+            <button class="text-xs text-sky-300 hover:text-sky-200" :disabled="previewing" @click="runPreview">
+              {{ previewing ? "checking…" : "refresh" }}
+            </button>
+          </div>
+          <LoadFailed v-if="impactFailed" what="the effect of this rule" :error="impactFailed" @retry="runPreview" />
+          <template v-else-if="impact?.ok">
+            <div
+              v-if="impact.changes"
+              class="mb-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-100"
+            >
+              <b>{{ count(impact.changes, "machine") }} would boot something different next time.</b>
+              If that is a profile that installs an operating system, everything on the disks is erased, and kindling cannot
+              undo it. Check the list.
+            </div>
+            <div class="rounded-lg border border-slate-800">
+              <p class="px-3 py-2 text-xs text-slate-400">
+                Of {{ count(impact.hosts, "machine") }} in the inventory, this rule fires for
+                <b class="text-slate-100">{{ impact.fires }}</b>, and
+                <b :class="impact.changes ? 'text-amber-300' : 'text-slate-100'">{{ impact.changes }}</b>
+                would boot something different.
+              </p>
+              <div v-if="impact.rows.length" role="region" aria-label="Machines this rule affects" tabindex="0" class="relative overflow-x-auto">
+                <table class="w-full text-xs">
+                  <thead class="sr-only">
+                    <tr>
+                      <th>Address</th>
+                      <th>Name</th>
+                      <th>What it boots</th>
+                      <th>Note</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="row in impact.rows" :key="row.mac" class="border-t border-slate-800/70">
+                      <td class="px-3 py-1 font-mono text-slate-300">{{ row.mac }}</td>
+                      <td class="px-3 py-1 text-slate-500">{{ row.hostname || row.product || row.vendor }}</td>
+                      <td class="px-3 py-1 font-mono">
+                        <span class="text-slate-500">{{ row.before || "nothing" }}</span>
+                        <template v-if="row.changed"> → <span class="text-amber-300">{{ row.after || "nothing" }}</span></template>
+                      </td>
+                      <td class="px-3 py-1 text-xs text-slate-600">
+                        <span v-if="row.overridden" class="text-violet-300">pinned, so rules do not decide it</span>
+                        <span v-else-if="!row.fires">changes because of order</span>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </template>
+          <p v-else-if="impact" class="text-xs text-rose-300">Fix the problems below to see the effect.</p>
+        </div>
+      </section>
     </div>
 
-    <template #actions>
+    <!-- Problems, on every step -->
+    <div role="status">
+      <div
+        v-if="check.problems.length && step !== 'start'"
+        class="mt-4 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs break-words text-rose-200"
+      >
+        <div v-for="problem in check.problems" :key="problem">{{ problem }}</div>
+      </div>
+    </div>
+
+    <template #actions="{ leave }">
       <button
         v-if="step !== 'start'"
-        class="mr-auto rounded-lg px-3 py-1.5 text-sm text-slate-400 hover:text-slate-200 disabled:opacity-40"
-        :disabled="savingTemplate"
-        @click="saveAsTemplate"
+        class="mr-auto rounded-lg px-3 py-1.5 text-sm text-slate-300 hover:text-slate-100"
+        @click="templateName = draft.name"
       >
         Save as starter…
       </button>
-      <button class="rounded-lg px-3 py-1.5 text-sm text-slate-400 hover:text-slate-200" @click="emit('close')">Cancel</button>
+      <p v-if="step !== 'start' && missing" class="self-center text-xs text-slate-400">{{ missing }}</p>
+      <button class="rounded-lg px-3 py-1.5 text-sm text-slate-300 hover:text-slate-100" @click="leave">Cancel</button>
       <button
         v-if="stepIndex > (isNew ? 0 : 1)"
         class="rounded-lg border border-slate-700 px-3 py-1.5 text-sm text-slate-300 hover:border-slate-500"
@@ -630,13 +707,45 @@ const label = "block text-xs uppercase tracking-wide text-slate-500";
         Next
       </button>
       <button
+        v-if="step !== 'start'"
         class="rounded-lg bg-sky-400 px-3 py-1.5 text-sm font-semibold text-slate-950 hover:bg-sky-300 disabled:opacity-40"
         :disabled="!canSave"
-        :title="check.ok ? '' : 'Fix the problems first'"
         @click="emit('save', payload)"
       >
         {{ saving ? "Saving…" : isNew ? "Add the rule" : "Save" }}
       </button>
     </template>
+
+    <Modal v-if="templateName !== null" title="Save as a starter" subtitle="These conditions and actions, offered on the first step of every new rule." @close="templateName = null">
+      <Field
+        v-slot="field"
+        label="Name of the starter"
+        :hint="replaces ? 'There is a starter with this name. Saving replaces it.' : ''"
+      >
+        <input v-bind="field" v-model="templateName" autofocus :class="input" @keyup.enter="saveAsTemplate" />
+      </Field>
+      <template #actions>
+        <button class="rounded-lg px-3 py-1.5 text-sm text-slate-300 hover:text-slate-100" @click="templateName = null">Cancel</button>
+        <button
+          class="rounded-lg bg-sky-400 px-3 py-1.5 text-sm font-semibold text-slate-950 hover:bg-sky-300 disabled:opacity-40"
+          :disabled="!templateName.trim() || savingTemplate"
+          @click="saveAsTemplate"
+        >
+          {{ savingTemplate ? "Saving…" : "Save starter" }}
+        </button>
+      </template>
+    </Modal>
+
+    <ConfirmDialog
+      v-if="deleting"
+      :title="`Delete the starter ${deleting.name}?`"
+      action="Delete starter"
+      danger
+      :busy="busyDeleting"
+      @close="deleting = null"
+      @confirm="forgetTemplate"
+    >
+      <p>It is gone for everybody who uses this server, and it cannot be brought back. Rules made from it stay as they are.</p>
+    </ConfirmDialog>
   </Modal>
 </template>

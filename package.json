@@ -4,16 +4,33 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build"
+    "build": "vite build",
+    "test": "vitest run --project unit",
+    "test:stories": "vitest run --project stories",
+    "coverage": "vitest run --coverage",
+    "storybook": "storybook dev --port 6006",
+    "build-storybook": "storybook build --output-dir storybook-static",
+    "prepare": "git config core.hooksPath .githooks || true"
   },
   "dependencies": {
-    "vue": "^3.5.47",
-    "vue-router": "^5.6.1"
+    "vue": "^3.5.48",
+    "vue-router": "^5.7.7"
   },
   "devDependencies": {
+    "@storybook/addon-a11y": "^11.1.2",
+    "@storybook/addon-docs": "^11.1.2",
+    "@storybook/addon-vitest": "^11.1.2",
+    "@storybook/vue3-vite": "^11.1.2",
     "@tailwindcss/vite": "^4.3.5",
-    "@vitejs/plugin-vue": "^6.1.1",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "@vitest/browser-playwright": "^5.1.2",
+    "@vitest/coverage-istanbul": "^5.1.2",
+    "axe-core": "^4.14.1",
+    "jsdom": "^31.3.0",
+    "playwright": "^1.66.1",
+    "storybook": "^11.1.2",
     "tailwindcss": "^4.3.5",
-    "vite": "^8.4.1"
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
   }
 }

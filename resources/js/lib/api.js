@@ -21,6 +21,8 @@ export const session = reactive({
   token: localStorage.getItem(TOKEN_KEY) || localStorage.getItem(LEGACY_TOKEN_KEY) || "",
   /** Set when a request came back 401/503, so the shell can ask for a token. */
   needsToken: false,
+  /** Set when the token that was sent is not this server's. */
+  tokenRefused: false,
   /** Set when the server says no token is configured at all. */
   tokenNotConfigured: false,
   name: "kindling",
@@ -37,11 +39,16 @@ export const session = reactive({
   policyRevision: null,
 });
 
+/** Whether a change just announced is most likely the one this tab made. */
+export const ownWrite = () => Date.now() - session.lastWrite < 3000;
+
 export function setToken(token) {
   session.token = (token || "").trim();
   session.needsToken = false;
+  session.tokenRefused = false;
   if (session.token) localStorage.setItem(TOKEN_KEY, session.token);
   else localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(LEGACY_TOKEN_KEY);
 }
 
 /** What a failed request throws: a sentence, plus anything structured. */
@@ -57,7 +64,8 @@ export class ApiError extends Error {
 async function request(method, path, body) {
   // Validating and testing change nothing, so they are not writes worth
   // suppressing an announcement for.
-  if (method !== "GET" && !/\/(validate|test|preview|render)$/.test(path)) session.lastWrite = Date.now();
+  const writes = method !== "GET" && !/\/(validate|test|preview|render)$/.test(path);
+  if (writes) session.lastWrite = Date.now();
 
   const headers = { accept: "application/json", "x-pxe-actor": "web" };
   if (body !== undefined) headers["content-type"] = "application/json";
@@ -76,12 +84,20 @@ async function request(method, path, body) {
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-  } catch (cause) {
+  } catch {
     // The server is a single process serving the machines in the rack too, so
     // "it is not answering" is worth saying plainly rather than as a
     // TypeError about fetch.
     throw new ApiError("This server is not answering. Is it still running?", { status: 0 });
   }
+
+  // Again on the way back: the feed announces a write as it is answered, which
+  // can be seconds after it was sent.
+  if (writes) session.lastWrite = Date.now();
+
+  // Every one of these is guarded, so an answer means the token is right: the
+  // server was restarted with one, or another tab saved it.
+  if (response.ok) session.needsToken = session.tokenRefused = session.tokenNotConfigured = false;
 
   if (response.status === 204) return null;
 
@@ -90,7 +106,7 @@ async function request(method, path, body) {
   try {
     payload = text ? JSON.parse(text) : null;
   } catch {
-    payload = null;
+    // Not from this server's API: a proxy's error page, usually.
   }
 
   if (response.ok) return payload;
@@ -100,6 +116,7 @@ async function request(method, path, body) {
   // different message.
   if (response.status === 401) {
     session.needsToken = true;
+    session.tokenRefused = Boolean(session.token);
     session.tokenNotConfigured = false;
   }
   if (response.status === 503 && payload?.error?.includes("PXE_API_TOKEN")) {
@@ -107,11 +124,10 @@ async function request(method, path, body) {
     session.tokenNotConfigured = true;
   }
 
-  const problems =
-    payload?.problems || payload?.details?.problems || (payload?.errors ? Object.values(payload.errors).flat() : []);
+  const problems = payload?.problems || Object.values(payload?.errors || {}).flat();
 
   throw new ApiError(
-    payload?.message || payload?.error || `The server answered ${response.status}.`,
+    payload?.message || payload?.error || "Something went wrong on the server. Its log says what.",
     { status: response.status, problems },
   );
 }
@@ -148,11 +164,9 @@ export const api = {
   policySchema: () => request("GET", "/api/policy/schema"),
   validatePolicy: (candidate) => request("POST", "/api/policy/validate", candidate),
   previewPolicy: (candidate) => request("POST", "/api/policy/preview", candidate),
-  reloadPolicy: () => request("POST", "/api/rules/reload"),
 
   addRule: (rule) => request("POST", "/api/policy/rules", rule),
   putRule: (name, rule) => request("PUT", `/api/policy/rules/${encodeURIComponent(name)}`, rule),
-  patchRule: (name, patch) => request("PATCH", `/api/policy/rules/${encodeURIComponent(name)}`, patch),
   removeRule: (name) => request("DELETE", `/api/policy/rules/${encodeURIComponent(name)}`),
   setRuleEnabled: (name, enabled) =>
     request("POST", `/api/policy/rules/${encodeURIComponent(name)}/enabled`, { enabled }),

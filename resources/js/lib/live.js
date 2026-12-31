@@ -1,4 +1,4 @@
-import { onBeforeUnmount, reactive } from "vue";
+import { getCurrentInstance, onBeforeUnmount, reactive } from "vue";
 import { session } from "./api.js";
 
 /**
@@ -31,8 +31,6 @@ import { session } from "./api.js";
 export const live = reactive({
   /** `connecting` | `live` | `reconnecting` */
   state: "connecting",
-  /** When the current connection opened, or the last one closed. */
-  since: null,
   /** Consecutive failed attempts, which is what the backoff is counted in. */
   attempts: 0,
 });
@@ -64,14 +62,12 @@ function url() {
 }
 
 function dispatch(type, data) {
-  for (const key of [type, "*"]) {
-    for (const fn of listeners.get(key) || []) {
-      try {
-        fn(data, type);
-      } catch (e) {
-        // One page's bad handler must not stop the others hearing the message.
-        console.error(`live: a handler for \`${type}\` threw`, e);
-      }
+  for (const fn of listeners.get(type) || []) {
+    try {
+      fn(data);
+    } catch (e) {
+      // One page's bad handler must not stop the others hearing the message.
+      console.error(`live: a handler for \`${type}\` threw`, e);
     }
   }
 }
@@ -79,6 +75,8 @@ function dispatch(type, data) {
 function connect() {
   clearTimeout(retry);
   retry = null;
+  // One at a time: two would deliver every message twice.
+  if (socket) return;
 
   // Nothing to present yet. `restartLive` is called when a token is saved.
   if (!session.token) {
@@ -104,8 +102,10 @@ function connect() {
     clearInterval(heartbeat);
     heartbeat = setInterval(() => {
       if (Date.now() - lastHeard > DEAD_AFTER_MS) {
-        // Closing fires `onclose`, which schedules the reconnect.
+        // Not left to `onclose`: with nobody at the other end to say goodbye
+        // to, the browser waits minutes before it fires.
         ws.close();
+        lost();
         return;
       }
       if (ws.readyState === WebSocket.OPEN) ws.send("ping");
@@ -123,12 +123,13 @@ function connect() {
     if (!parsed?.type) return;
 
     if (parsed.type === "hello") {
+      const missed = everConnected || live.attempts > 0;
       live.attempts = 0;
       live.state = "live";
-      live.since = new Date();
-      // A reconnect means a gap nobody heard, so every page loads again. The
-      // first connection needs no such thing: the pages have only just loaded.
-      if (everConnected) dispatch("resync", { missed: null });
+      // A reconnect means a gap nobody heard, so every page loads again. A
+      // first connection that worked at once needs no such thing: the pages
+      // have only just loaded.
+      if (missed) dispatch("resync", { missed: null });
       everConnected = true;
       return;
     }
@@ -137,21 +138,19 @@ function connect() {
     dispatch(parsed.type, parsed.data);
   };
 
-  ws.onclose = () => {
+  const lost = () => {
     if (socket !== ws) return;
     socket = null;
     clearInterval(heartbeat);
-    if (live.state === "live") live.since = new Date();
     live.state = "reconnecting";
     scheduleReconnect();
   };
 
-  // `onclose` always follows an error, and does the work.
-  ws.onerror = () => {};
+  // `onclose` always follows an error, so that is the only one listened for.
+  ws.onclose = lost;
 }
 
 function scheduleReconnect() {
-  if (retry) return;
   const delay = Math.min(BACKOFF_CAP_MS, BACKOFF_BASE_MS * 2 ** live.attempts);
   live.attempts += 1;
   // Jittered, so twenty open tabs do not arrive at a restarted server in the
@@ -203,13 +202,12 @@ export function restartLive() {
 }
 
 /**
- * Listen for one type (or `*` for all). Returns the function that stops.
- * Pages should prefer `useLive`, which stops by itself.
+ * Listen for one type. Returns the function that stops.
  */
-export function onLive(type, fn) {
+function onLive(type, fn) {
   if (!listeners.has(type)) listeners.set(type, new Set());
   listeners.get(type).add(fn);
-  return () => listeners.get(type)?.delete(fn);
+  return () => listeners.get(type).delete(fn);
 }
 
 /**
@@ -229,6 +227,9 @@ export function useLive(handlers) {
  * to each is "fetch the counts again": a few fetches, not forty. Not a
  * debounce — a rack that keeps booting is a burst that never ends, and a
  * debounce would wait for it to.
+ *
+ * One made while a component is being set up is forgotten when it goes, so a
+ * page that has been left does not go on asking.
  */
 export function coalesced(fn, ms = 500) {
   let timer = null;
@@ -243,5 +244,6 @@ export function coalesced(fn, ms = 500) {
     clearTimeout(timer);
     timer = null;
   };
+  if (getCurrentInstance()) onBeforeUnmount(run.cancel);
   return run;
 }

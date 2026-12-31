@@ -24,3 +24,8 @@
 
 # Per-developer IDE state.
 /.idea
+
+# What the interface's tests and its Storybook write.
+/coverage
+/storybook-static
+*storybook.log

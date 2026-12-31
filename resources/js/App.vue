@@ -1,9 +1,12 @@
 <script setup>
 import { RouterLink, RouterView, useRoute } from "vue-router";
 import { computed, ref } from "vue";
-import { session, setToken } from "./lib/api.js";
+import Toasts from "./components/Toasts.vue";
+import { ownWrite, session, setToken } from "./lib/api.js";
+import { count } from "./lib/format.js";
 import { live, restartLive, useLive } from "./lib/live.js";
-import { toasts, dismiss, notify } from "./lib/toast.js";
+import { focusHeading } from "./lib/router.js";
+import { notify } from "./lib/toast.js";
 
 const route = useRoute();
 const tokenInput = ref("");
@@ -19,21 +22,21 @@ const NAV = [
 const active = (item) =>
   item.exact ? route.path === item.to : route.path.startsWith(item.to);
 
-const saveToken = () => {
+function saveToken() {
+  if (!tokenInput.value.trim()) return;
   setToken(tokenInput.value);
   tokenInput.value = "";
   // The feed was closed to this tab and the pages' requests were refused;
   // both are tried again with the token.
   restartLive();
-};
+  // The form goes away with the answer.
+  focusHeading();
+}
 
 // A change to the policy or the configuration is announced here, once, on
 // whatever screen is open — because the person who needs to hear that the
 // running policy just changed is rarely the one looking at the policy editor.
 // This tab's own writes are skipped: the screen that made them has said so.
-const OWN_WRITE_MS = 3000;
-const ownWrite = () => Date.now() - session.lastWrite < OWN_WRITE_MS;
-
 useLive({
   policy: (change) => {
     if (!change.reloaded) {
@@ -41,7 +44,7 @@ useLive({
       // one message that must not be deduplicated away.
       notify.bad("The stored policy did not load. The previous policy is still running.", change.error);
     } else if (!ownWrite()) {
-      notify.info(`Policy reloaded: ${change.rules} rule${change.rules === 1 ? "" : "s"}, ${change.profiles} profile${change.profiles === 1 ? "" : "s"}.`);
+      notify.info(`Policy reloaded: ${count(change.rules, "rule")}, ${count(change.profiles, "profile")}.`);
     }
   },
   config: (change) => {
@@ -53,32 +56,31 @@ useLive({
   },
 });
 
-const LIVE_LABEL = {
-  live: "live",
-  connecting: "connecting",
-  reconnecting: "reconnecting",
+/** A feed with no token to present is not going to come back by itself. */
+const feed = computed(() => (session.needsToken ? "no token" : live.state));
+const LIVE_TITLE = {
+  live: "Changes appear as they happen.",
+  "no token": "The live feed needs the API token too. What is on screen may be out of date.",
 };
-
-const tone = computed(() => ({
-  ok: "border-emerald-400/40 bg-emerald-400/10 text-emerald-200",
-  info: "border-sky-400/40 bg-sky-400/10 text-sky-200",
-  bad: "border-rose-400/40 bg-rose-400/10 text-rose-200",
-}));
 </script>
 
 <template>
   <div class="min-h-full">
+    <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:z-40 focus:bg-slate-950 focus:p-3" @click.prevent="focusHeading">
+      Skip to the page
+    </a>
     <header class="sticky top-0 z-30 border-b border-slate-800 bg-slate-950/90 backdrop-blur">
       <div class="mx-auto flex max-w-[1600px] flex-wrap items-center gap-x-8 gap-y-2 px-4">
-        <RouterLink to="/" class="flex shrink-0 items-baseline gap-1.5 py-3 text-[15px] font-semibold tracking-tight">
+        <RouterLink to="/" class="flex shrink-0 items-baseline gap-1.5 py-3 text-base font-semibold tracking-tight">
           kindling
         </RouterLink>
 
-        <nav class="flex flex-1 flex-wrap gap-x-1">
+        <nav aria-label="Main" class="flex flex-1 flex-wrap gap-x-1">
           <RouterLink
             v-for="item in NAV"
             :key="item.to"
             :to="item.to"
+            :aria-current="active(item) ? 'page' : undefined"
             class="border-b-2 px-3 py-3 text-sm transition-colors"
             :class="
               active(item)
@@ -103,24 +105,21 @@ const tone = computed(() => ({
              network where nothing is booting. -->
         <div
           class="flex items-center gap-1.5 py-3 text-xs"
-          :class="live.state === 'live' ? 'text-emerald-400' : 'text-amber-300'"
-          :title="
-            live.state === 'live'
-              ? 'Changes appear as they happen.'
-              : 'Not connected to the live feed; what is on screen may be out of date. Retrying.'
-          "
+          role="status"
+          :class="feed === 'live' ? 'text-emerald-400' : 'text-amber-300'"
+          :title="LIVE_TITLE[feed] || 'Not connected to the live feed; what is on screen may be out of date. Retrying.'"
         >
           <span class="relative flex h-2 w-2">
             <span
-              v-if="live.state === 'live'"
+              v-if="feed === 'live'"
               class="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-40"
             ></span>
             <span
               class="relative inline-flex h-2 w-2 rounded-full"
-              :class="live.state === 'live' ? 'bg-emerald-400' : 'bg-amber-300'"
+              :class="feed === 'live' ? 'bg-emerald-400' : 'bg-amber-300'"
             ></span>
           </span>
-          {{ LIVE_LABEL[live.state] }}
+          {{ feed }}
         </div>
       </div>
     </header>
@@ -142,48 +141,29 @@ const tone = computed(() => ({
           </div>
         </template>
         <template v-else>
-          <div class="flex-1">
-            This interface needs the server's API token.
-          </div>
-          <input
-            v-model="tokenInput"
-            type="password"
-            placeholder="PXE_API_TOKEN"
-            class="w-72 rounded-md border border-amber-500/30 bg-slate-950/60 px-3 py-1.5 font-mono text-xs text-amber-50 outline-none placeholder:text-amber-200/30 focus:border-amber-400"
-            @keyup.enter="saveToken"
-          />
-          <button
-            class="rounded-md bg-amber-400 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-300"
-            @click="saveToken"
-          >
-            Use it
-          </button>
+          <form class="flex flex-1 flex-wrap items-center gap-3" @submit.prevent="saveToken">
+            <label for="token" class="flex-1">
+              <b v-if="session.tokenRefused">That token is not this server's token.</b>
+              This interface needs the server's API token.
+            </label>
+            <input
+              id="token"
+              v-model="tokenInput"
+              type="password"
+              autocomplete="current-password"
+              placeholder="PXE_API_TOKEN"
+              class="w-72 max-w-full rounded-md border border-amber-500/30 bg-slate-950/60 px-3 py-1.5 font-mono text-xs text-amber-50 focus:border-amber-400"
+            />
+            <button class="rounded-md bg-amber-400 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-300">Use it</button>
+          </form>
         </template>
       </div>
     </div>
 
-    <main class="mx-auto max-w-[1600px] px-4 py-6">
+    <main id="main" class="mx-auto max-w-[1600px] px-4 py-6">
       <RouterView />
     </main>
 
-    <div class="pointer-events-none fixed bottom-4 right-4 z-50 flex w-96 max-w-[calc(100vw-2rem)] flex-col gap-2">
-      <div
-        v-for="toast in toasts"
-        :key="toast.id"
-        class="rise pointer-events-auto rounded-lg border px-4 py-3 text-sm shadow-lg shadow-black/40"
-        :class="tone[toast.tone]"
-      >
-        <div class="flex items-start gap-3">
-          <div class="flex-1">
-            <div>{{ toast.message }}</div>
-            <pre
-              v-if="toast.detail"
-              class="mt-2 max-h-40 overflow-auto whitespace-pre-wrap font-mono text-[11px] opacity-80"
-            >{{ toast.detail }}</pre>
-          </div>
-          <button class="shrink-0 opacity-60 hover:opacity-100" @click="dismiss(toast.id)">✕</button>
-        </div>
-      </div>
-    </div>
+    <Toasts />
   </div>
 </template>

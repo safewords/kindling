@@ -456,6 +456,59 @@ impl SettingsFile {
         std::fs::read_to_string(&self.path).unwrap_or_default()
     }
 
+    /// The file's text with its secrets masked, for an editor to show.
+    ///
+    /// [`restored`](Self::restored) puts them back when the text returns.
+    #[must_use]
+    pub fn read_masked(&self) -> String {
+        let text = self.read();
+        let Ok(mut document) = text.parse::<toml_edit::DocumentMut>() else {
+            return mask_lines(&text);
+        };
+        for path in secret_paths() {
+            if let Some(value) = text_at(&mut document, path) {
+                let hidden = value.as_str().map(mask);
+                if let Some(hidden) = hidden {
+                    replace(value, &hidden);
+                }
+            }
+        }
+        document.to_string()
+    }
+
+    /// Text that came back from an editor, with every secret it left masked put
+    /// back to what the file holds.
+    pub fn restored(&self, text: &str) -> Result<String, SettingsError> {
+        // Not TOML is for `validate` to explain, with the line it is on.
+        let Ok(mut edited) = text.parse::<toml_edit::DocumentMut>() else {
+            return Ok(text.to_string());
+        };
+        let mut current: toml_edit::DocumentMut = self.read().parse().unwrap_or_default();
+        let mut lost = Vec::new();
+        for path in secret_paths() {
+            let Some(value) = text_at(&mut edited, path) else {
+                continue;
+            };
+            let Some(sent) = value.as_str().filter(|sent| sent.contains(MASKED)) else {
+                continue;
+            };
+            let kept = text_at(&mut current, path)
+                .and_then(|held| held.as_str().map(str::to_string))
+                .filter(|held| mask(held) == sent);
+            match kept {
+                Some(kept) => replace(value, &kept),
+                None => lost.push(format!(
+                    "`{path}` is still hidden, so its value is not known here. Type it again."
+                )),
+            }
+        }
+        if lost.is_empty() {
+            Ok(edited.to_string())
+        } else {
+            Err(SettingsError { problems: lost })
+        }
+    }
+
     /// The catalogue, filled in from the file.
     ///
     /// Read from the file rather than from the running configuration, because
@@ -582,6 +635,60 @@ fn rewrite(original: &str, changes: &[(String, Option<String>)]) -> Result<Strin
     }
 
     Ok(document.to_string())
+}
+
+/// What stands in for the characters of a secret.
+const MASKED: char = '•';
+
+/// Where the file holds a secret. The previous keys have no row in the
+/// catalogue, and are keys all the same.
+fn secret_paths() -> impl Iterator<Item = &'static str> {
+    CATALOGUE
+        .iter()
+        .filter(|spec| spec.kind == Kind::Secret)
+        .filter_map(|spec| service_file::key_for_variable(spec.key))
+        .map(|key| key.path)
+        .chain(["app.previous_keys"])
+}
+
+fn text_at<'a>(
+    document: &'a mut toml_edit::DocumentMut,
+    path: &str,
+) -> Option<&'a mut toml_edit::Value> {
+    let (section, name) = path.split_once('.')?;
+    document
+        .get_mut(section)?
+        .as_table_like_mut()?
+        .get_mut(name)?
+        .as_value_mut()
+}
+
+/// Change a value and keep the comment beside it.
+fn replace(value: &mut toml_edit::Value, text: &str) {
+    let decor = value.decor().clone();
+    *value = text.into();
+    *value.decor_mut() = decor;
+}
+
+/// The same for a file that is not valid TOML, which can only be read by line:
+/// everything after the name of a secret is hidden.
+fn mask_lines(text: &str) -> String {
+    let names: Vec<&str> = secret_paths()
+        .filter_map(|path| path.split_once('.').map(|(_, name)| name))
+        .collect();
+    text.split_inclusive('\n')
+        .map(|line| {
+            let Some((before, _)) = line.split_once('=') else {
+                return line.to_string();
+            };
+            let name = before.trim().rsplit('.').next().unwrap_or_default().trim();
+            if !names.contains(&name.trim_matches(['"', '\''])) {
+                return line.to_string();
+            }
+            let end = if line.ends_with('\n') { "\n" } else { "" };
+            format!("{before}= \"{}\"{end}", MASKED.to_string().repeat(8))
+        })
+        .collect()
 }
 
 /// Enough of a secret to recognise it, not enough to use it.
@@ -720,6 +827,42 @@ mod tests {
             .as_deref()
             .unwrap_or_default()
             .contains("supersecret"));
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn the_text_hides_its_secrets_and_a_save_puts_them_back() {
+        let path =
+            std::env::temp_dir().join(format!("kindling-masked-{}.toml", std::process::id()));
+        let held = "[api]\ntoken = \"supersecretvalue\" # rotate in May\n\n[http]\nport = 8080\n";
+        std::fs::write(&path, held).unwrap();
+        let file = SettingsFile::at(&path);
+
+        let shown = file.read_masked();
+        assert!(!shown.contains("supersecret"), "{shown}");
+        assert!(shown.contains("# rotate in May"), "{shown}");
+        assert_eq!(file.restored(&shown).unwrap(), held);
+
+        // Another setting changed, and the secret left alone.
+        let edited = shown.replace("8080", "9090");
+        assert_eq!(
+            file.restored(&edited).unwrap(),
+            held.replace("8080", "9090")
+        );
+
+        // A new secret is what was typed. A mask that is not this file's is not
+        // a secret, and must not become one.
+        let typed = "[api]\ntoken = \"another-secret-value\"\n";
+        assert_eq!(file.restored(typed).unwrap(), typed);
+        let error = file.restored("[api]\ntoken = \"zz••••••\"\n").unwrap_err();
+        assert!(error.problems[0].contains("Type it again"), "{error}");
+
+        // A file somebody broke by hand still hides them.
+        std::fs::write(&path, format!("{held}[broken\n")).unwrap();
+        let shown = file.read_masked();
+        assert!(!shown.contains("supersecret"), "{shown}");
+        assert!(shown.contains("port = 8080"), "{shown}");
 
         let _ = std::fs::remove_file(path);
     }

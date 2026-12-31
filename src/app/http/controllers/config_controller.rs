@@ -39,7 +39,7 @@ pub async fn show() -> Result<Response> {
     Ok(Response::json(&serde_json::json!({
         "path": file.path().display().to_string(),
         "exists": file.path().exists(),
-        "text": file.read(),
+        "text": file.read_masked(),
         "sections": sections,
         "settings": file.settings(),
         // What the process is *actually* running on, which is not the same as
@@ -71,7 +71,11 @@ pub struct Document {
 pub async fn validate(request: Req) -> Result<Response> {
     let document: Document = request.json()?;
 
-    Ok(match SettingsFile::validate(&document.text) {
+    let checked = settings_file()
+        .restored(&document.text)
+        .and_then(|text| SettingsFile::validate(&text));
+
+    Ok(match checked {
         Ok(()) => Response::json(&serde_json::json!({ "ok": true })),
         Err(e) => Response::json(&serde_json::json!({ "ok": false, "problems": e.problems })),
     })
@@ -82,7 +86,8 @@ pub async fn replace(request: Req) -> Result<Response> {
     let document: Document = request.json()?;
     let file = settings_file();
 
-    file.write(&document.text).map_err(unprocessable)?;
+    let text = file.restored(&document.text).map_err(unprocessable)?;
+    file.write(&text).map_err(unprocessable)?;
     tracing::info!(path = %file.path().display(), "configuration replaced");
 
     Ok(saved(&["the whole file".to_string()]))
