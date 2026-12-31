@@ -1,4 +1,8 @@
 @import "tailwindcss";
+/* Storybook's files name classes the interface does not ship. */
+@source not "../js/**/*.{stories.js,test.js,mdx}";
+@source not "../js/test";
+@source not "../../.storybook";
 
 /* Dark by default and not negotiable, because this interface is looked at in
    a rack room at 3am far more often than it is looked at in daylight. */
@@ -7,6 +11,12 @@
   --color-ink-900: oklch(0.2 0.015 258);
   --color-ink-800: oklch(0.25 0.016 258);
   --color-ink-700: oklch(0.32 0.017 258);
+
+  /* Quiet text. Tailwind's own 500 and 600 are under 4.5:1 on every surface
+     here; borders and backgrounds keep them. */
+  --text-color-slate-500: #8092ac;
+  --text-color-slate-600: #788ba6;
+
   --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
 }
 
@@ -14,6 +24,39 @@
    nobody can reach. Everything here is a system stack. */
 html {
   color-scheme: dark;
+  /* Clear of the header, which wraps onto more lines on a phone. */
+  scroll-padding-top: 10rem;
+}
+
+@media (width >= 48rem) {
+  html {
+    scroll-padding-top: 5rem;
+  }
+}
+
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-sky-400);
+    outline-offset: 2px;
+  }
+
+  /* A heading takes the keyboard when a page or a dialog opens. It is not a
+     control, so it is not drawn as one. */
+  :is(h1, h2, [role="group"])[tabindex="-1"]:focus-visible {
+    outline: none;
+  }
+
+  ::placeholder {
+    color: var(--text-color-slate-600);
+    opacity: 1;
+  }
+
+  /* Text that acts as a button: small to look at, big enough to hit. */
+  button,
+  summary {
+    min-height: 1.5rem;
+    min-width: 1.5rem;
+  }
 }
 
 body {
@@ -34,13 +77,6 @@ body {
   tab-size: 2;
   line-height: 1.5rem;
   font-variant-ligatures: none;
-}
-
-/* Keeps a long table header readable while the rows scroll under it. */
-.sticky-head th {
-  position: sticky;
-  top: 0;
-  z-index: 10;
 }
 
 @keyframes fade-rise {
@@ -72,4 +108,12 @@ body {
 
 .arrived {
   animation: arrived 1.6s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rise,
+  .arrived,
+  .animate-ping {
+    animation: none;
+  }
 }
