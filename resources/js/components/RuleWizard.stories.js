@@ -234,6 +234,9 @@ export const ReviewWithNoName = {
     await expect(await screen.findByText(/would boot something different next time/)).toBeVisible();
     await expect(screen.getByText("(no name yet)")).toBeVisible();
     await expect(sent("/api/policy/preview")[0].body.rule.name).toBe("this-rule");
+    // The server is not asked whether it can be saved until it has one.
+    await new Promise((done) => setTimeout(done, 400));
+    await expect(sent("/api/policy/validate")).toHaveLength(0);
   },
 };
 

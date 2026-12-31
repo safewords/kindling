@@ -64,6 +64,8 @@ What changed for somebody running kindling. The format follows
 
 ### Fixed
 
+- A new profile's preview is drawn as soon as its kind is chosen. It waited for the first key.
+- The × that removes a value from a condition is 24 px, a finger's width, with any font.
 - **Tagging or pinning a machine while it boots can no longer bring back a
   one-shot it has used**, which could have installed it, and erased it, again.
   Writes now change only their own columns, and boots at the same moment are
