@@ -82,7 +82,7 @@ const box =
 
   <div
     v-else-if="kind === 'list'"
-    class="flex min-w-0 flex-1 flex-wrap items-center gap-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-1 focus-within:border-sky-500/60"
+    class="flex min-w-0 grow basis-32 flex-wrap items-center gap-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-1 focus-within:border-sky-500/60"
   >
     <span
       v-for="item in list"
