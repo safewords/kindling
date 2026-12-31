@@ -5,6 +5,11 @@
 //! write when something actually changed, and nothing that reads the whole
 //! table to answer a question about one row.
 //!
+//! A write names the columns it changes and never puts a whole row back. A boot
+//! and an operator write the same row at the same moment, and a row read before
+//! the other's write would undo it: a spent one-shot would return, and the
+//! machine would be installed again.
+//!
 //! Every write is also announced on the [`LiveFeed`], from here rather than
 //! from the callers: a sighting over DHCP, a boot counted over HTTP and a pin
 //! from the API all land in one of these methods, so this is the one place the
@@ -14,6 +19,8 @@ use std::ops::Deref;
 
 use chrono::{DateTime, Utc};
 use rainier_framework::database::expression::{any, col};
+use rainier_framework::database::reexport::Value;
+use rainier_framework::database::{statement, Assignment};
 use rainier_framework::prelude::*;
 
 use crate::app::models::Host;
@@ -23,14 +30,31 @@ use crate::pxe::mac::MacAddr;
 
 pub struct HostRepository {
     inner: EntityRepository<Host>,
+    database: Database,
     live: LiveFeed,
+}
+
+/// The columns that differ between two readings of one machine.
+fn changed_columns(before: &Host, after: &Host) -> Vec<(String, Value)> {
+    before
+        .update_values()
+        .into_iter()
+        .zip(after.update_values())
+        .filter(|(old, new)| old.1 != new.1)
+        .map(|(_, (column, value))| (column.to_string(), value))
+        .collect()
+}
+
+fn one(mac: MacAddr) -> Criteria {
+    Criteria::new().where_eq("mac", mac.to_string())
 }
 
 impl HostRepository {
     #[must_use]
     pub fn new(database: Database) -> Self {
         Self {
-            inner: EntityRepository::<Host>::new(database),
+            inner: EntityRepository::<Host>::new(database.clone()),
+            database,
             live: LiveFeed::new(),
         }
     }
@@ -48,9 +72,8 @@ impl HostRepository {
 
     /// Announce a row changed by a statement that did not hand it back.
     ///
-    /// One extra indexed read, and only when somebody is watching — these are
-    /// operator actions, not the boot path, so the query is worth a browser
-    /// showing the row as it really is rather than as the request asked.
+    /// One extra indexed read, and only when somebody is watching, so a browser
+    /// shows the row as it really is rather than as the caller last read it.
     async fn announce_by_mac(&self, mac: MacAddr) {
         if !self.live.is_watched() {
             return;
@@ -71,10 +94,13 @@ impl HostRepository {
     /// Deciding it by "was the row created in this call" rather than by a
     /// timestamp comparison is what makes it survive two boots a second apart.
     pub async fn observe(&self, facts: &ClientFacts) -> Result<(Host, bool)> {
-        if let Some(mut host) = self.by_mac(facts.mac).await? {
+        if let Some(before) = self.by_mac(facts.mac).await? {
+            let mut host = before.clone();
             host.observe(facts);
-            self.inner.update(&host).await?;
-            self.announce(&host);
+            self.inner
+                .update_matching(one(facts.mac), changed_columns(&before, &host))
+                .await?;
+            self.announce_by_mac(facts.mac).await;
             Ok((host, true))
         } else {
             let host = self.inner.create(Host::first_sighting(facts)).await?;
@@ -83,29 +109,44 @@ impl HostRepository {
         }
     }
 
-    /// Save a row the caller changed.
-    pub async fn save(&self, host: &Host) -> Result<()> {
-        self.inner.update(host).await?;
-        self.announce(host);
+    /// Save the tags the caller changed on this row, and nothing else of it.
+    pub async fn save_tags(&self, host: &Host) -> Result<()> {
+        let tags = host
+            .update_values()
+            .into_iter()
+            .filter(|(column, _)| *column == "tags")
+            .map(|(column, value)| (column.to_string(), value))
+            .collect();
+        self.inner
+            .update_matching(Criteria::new().where_eq("mac", host.mac.clone()), tags)
+            .await?;
+        if let Some(mac) = host.address() {
+            self.announce_by_mac(mac).await;
+        }
         Ok(())
     }
 
     /// Note that a machine booted a profile: the counter, the timestamp and
-    /// the last profile, in one write.
+    /// the last profile, in one write. The database does the counting, so two
+    /// boots at once are two.
     pub async fn record_boot(
         &self,
         mac: MacAddr,
         profile: Option<&str>,
         at: DateTime<Utc>,
     ) -> Result<()> {
-        let Some(mut host) = self.by_mac(mac).await? else {
-            return Ok(());
-        };
-        host.boot_count += 1;
-        host.last_seen = at;
-        host.last_profile = profile.map(str::to_string);
-        self.inner.update(&host).await?;
-        self.announce(&host);
+        let set = vec![
+            ("boot_count".to_string(), Assignment::Increment(1)),
+            ("last_seen".to_string(), Assignment::Value(at.into())),
+            (
+                "last_profile".to_string(),
+                Assignment::Value(profile.map(str::to_string).into()),
+            ),
+        ];
+        let update =
+            statement::update_matching_with::<Host>(self.database.dialect(), &one(mac), set);
+        self.database.execute(update).await?;
+        self.announce_by_mac(mac).await;
         Ok(())
     }
 
@@ -229,5 +270,33 @@ impl Deref for HostRepository {
 
     fn deref(&self) -> &Self::Target {
         &self.inner
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pxe::arch::ClientArch;
+    use crate::pxe::facts::Stage;
+
+    #[test]
+    fn a_sighting_writes_what_it_saw_and_nothing_an_operator_set() {
+        let mac = "52:54:00:00:00:01".parse().expect("a MAC address");
+        let facts = ClientFacts::new(mac, ClientArch::X64_UEFI, Stage::Ipxe);
+        let mut before = Host::first_sighting(&facts);
+        before.once_profile = Some("install".into());
+        before.pinned_profile = Some("local".into());
+
+        let mut later = facts.with_hostname(Some("rack-1".into()));
+        later.at += chrono::Duration::seconds(5);
+        let mut after = before.clone();
+        after.observe(&later);
+
+        let mut columns: Vec<String> = changed_columns(&before, &after)
+            .into_iter()
+            .map(|(column, _)| column)
+            .collect();
+        columns.sort();
+        assert_eq!(columns, ["hostname", "last_seen"]);
     }
 }

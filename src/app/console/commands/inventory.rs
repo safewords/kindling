@@ -244,7 +244,7 @@ impl Command for TagCommand {
         }
 
         if changed {
-            hosts.save(&host).await?;
+            hosts.save_tags(&host).await?;
         }
 
         println!(

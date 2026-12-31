@@ -548,8 +548,12 @@ impl ClientArch {
     /// Every label in the registry, for `--help` output and error messages.
     #[must_use]
     pub fn known_labels() -> Vec<&'static str> {
-        let mut labels: Vec<&'static str> = REGISTRY.iter().map(|entry| entry.label).collect();
-        labels.dedup();
+        let mut labels: Vec<&'static str> = Vec::new();
+        for entry in REGISTRY {
+            if !labels.contains(&entry.label) {
+                labels.push(entry.label);
+            }
+        }
         labels
     }
 }

@@ -64,6 +64,13 @@ What changed for somebody running kindling. The format follows
 
 ### Fixed
 
+- **Tagging or pinning a machine while it boots can no longer bring back a
+  one-shot it has used**, which could have installed it, and erased it, again.
+  Writes now change only their own columns, and boots at the same moment are
+  all counted.
+- The configuration's text hides its secrets, as its list of settings already
+  did. A secret left hidden is kept when the file is saved.
+- An architecture is named once in help and error messages, not twice.
 - **The admin interface no longer loses work or changes the wrong thing.**
   Emptying the box of a secret deleted it. A policy that somebody else changed
   during an edit was overwritten without a word. A slow answer to an older

@@ -194,7 +194,7 @@ pub async fn tags(request: Req) -> Result<Response> {
     }
 
     if changed {
-        hosts.save(&host).await?;
+        hosts.save_tags(&host).await?;
     }
 
     Ok(Response::json(
@@ -532,7 +532,7 @@ pub async fn bulk(request: Req) -> Result<Response> {
                         };
                     }
                     if changed {
-                        hosts.save(&host).await.map(|()| true)
+                        hosts.save_tags(&host).await.map(|()| true)
                     } else {
                         // Nothing to write is still a success: the machine
                         // already carries the tags that were asked for.

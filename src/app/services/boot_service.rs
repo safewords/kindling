@@ -140,7 +140,7 @@ impl BootService {
                 changed |= host.remove_tag(tag);
             }
             if changed {
-                if let Err(e) = self.hosts.save(&host).await {
+                if let Err(e) = self.hosts.save_tags(&host).await {
                     tracing::warn!(mac = %facts.mac, error = %e, "could not save the rule's tags");
                 }
             }

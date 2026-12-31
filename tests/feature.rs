@@ -702,7 +702,7 @@ async fn a_tag_carves_a_machine_out_of_the_policy() {
 
     let mut host = server.hosts().by_mac(mac(address)).await.unwrap().unwrap();
     host.add_tag("hold");
-    server.hosts().save(&host).await.unwrap();
+    server.hosts().save_tags(&host).await.unwrap();
 
     let after = server.app.get(&server.boot_url(address, "")).await;
     after.assert_ok();
@@ -721,7 +721,7 @@ async fn host_named(server: &Server, address: &str, hostname: &str) {
         .assert_ok();
     let mut host = server.hosts().by_mac(mac(address)).await.unwrap().unwrap();
     host.hostname = Some(hostname.into());
-    server.hosts().save(&host).await.unwrap();
+    server.hosts().update(&host).await.unwrap();
 }
 
 async fn hostnames_found(server: &Server, query: &str) -> Vec<String> {
@@ -769,7 +769,7 @@ async fn a_host_search_matches_part_of_any_column_a_person_would_read() {
     host.vendor = Some("Acme Corp".into());
     host.product = Some("Tower 9".into());
     host.serial = Some("SN-778".into());
-    server.hosts().save(&host).await.unwrap();
+    server.hosts().update(&host).await.unwrap();
 
     for part in ["00:00:02", "seco", "cme", "ower", "778"] {
         assert_eq!(
@@ -795,7 +795,7 @@ async fn a_tag_filter_matches_that_whole_tag_and_no_other() {
         host_named(&server, address, tag).await;
         let mut host = server.hosts().by_mac(mac(address)).await.unwrap().unwrap();
         host.add_tag(tag);
-        server.hosts().save(&host).await.unwrap();
+        server.hosts().save_tags(&host).await.unwrap();
     }
 
     assert_eq!(hostnames_found(&server, "tag=lab_1").await, ["lab_1"]);
@@ -2115,4 +2115,59 @@ async fn the_check_can_be_turned_off_for_a_network_it_cannot_work_on() {
     // is off rather than refusing every machine.
     let no_dhcp = Server::with(&[("PXE_DHCP_ENABLED", "false")]).await;
     assert!(!no_dhcp.service().verifies_source());
+}
+
+// --- two writers and one machine ----------------------------------------------
+
+#[tokio::test]
+async fn tagging_a_machine_does_not_bring_back_a_one_shot_it_has_used() {
+    let server = Server::boot().await;
+    let address = "52:54:00:aa:00:01";
+    server
+        .app
+        .get(&server.boot_url(address, ""))
+        .await
+        .assert_ok();
+    let hosts = server.hosts();
+    hosts.set_once(mac(address), Some("shell")).await.unwrap();
+
+    // An operator's request reads the row. Before it writes, the machine boots
+    // and somebody else pins it.
+    let mut read_before = hosts.by_mac(mac(address)).await.unwrap().unwrap();
+    server
+        .app
+        .get(&server.boot_url(address, ""))
+        .await
+        .assert_ok()
+        .assert_contains("shell");
+    hosts.pin(mac(address), Some("memtest")).await.unwrap();
+    read_before.add_tag("lab");
+    hosts.save_tags(&read_before).await.unwrap();
+
+    let after = hosts.by_mac(mac(address)).await.unwrap().unwrap();
+    assert_eq!(after.once_profile, None, "the one-shot stays used");
+    assert_eq!(after.pinned_profile.as_deref(), Some("memtest"));
+    assert_eq!(after.boot_count, 2);
+    assert!(after.tags.0.contains(&"lab".to_string()));
+}
+
+#[tokio::test]
+async fn boots_at_the_same_moment_are_all_counted() {
+    let server = Server::boot().await;
+    let address = "52:54:00:aa:00:02";
+    server
+        .app
+        .get(&server.boot_url(address, ""))
+        .await
+        .assert_ok();
+    let hosts = server.hosts();
+
+    let at = chrono::Utc::now();
+    let boot = || hosts.record_boot(mac(address), Some("menu"), at);
+    let (a, b, c) = tokio::join!(boot(), boot(), boot());
+    a.and(b).and(c).unwrap();
+
+    let after = hosts.by_mac(mac(address)).await.unwrap().unwrap();
+    assert_eq!(after.boot_count, 4);
+    assert_eq!(after.last_profile.as_deref(), Some("menu"));
 }
