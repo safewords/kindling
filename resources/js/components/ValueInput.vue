@@ -82,7 +82,7 @@ const box =
 
   <div
     v-else-if="kind === 'list'"
-    class="flex min-w-0 flex-1 flex-wrap items-center gap-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-1 focus-within:border-sky-500/60"
+    class="flex min-w-0 grow basis-32 flex-wrap items-center gap-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-1 focus-within:border-sky-500/60"
   >
     <span
       v-for="item in list"
@@ -90,7 +90,7 @@ const box =
       class="inline-flex min-w-0 items-center gap-1 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-xs text-slate-200"
     >
       <span class="min-w-0 break-all">{{ item }}</span>
-      <button class="text-slate-400 hover:text-rose-400" :aria-label="`Remove ${item}`" @click="remove(item)">×</button>
+      <button class="-my-0.5 -mr-1 min-h-6 min-w-6 shrink-0 text-slate-400 hover:text-rose-400" :aria-label="`Remove ${item}`" @click="remove(item)">×</button>
     </span>
     <input
       ref="entry"

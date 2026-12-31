@@ -23,6 +23,7 @@ export const New = {
     await waitFor(() => expect(name).toHaveFocus());
     await expect(save()).toBeDisabled();
     await waitFor(() => expect(screen.getByText("Give the profile a name to save it.")).toBeVisible());
+    await waitFor(() => expect(lastRender()?.name).toBe("preview"));
 
     // It goes into a URL, and one that is taken would be replaced without a word.
     await userEvent.type(name, "ubuntu 24");

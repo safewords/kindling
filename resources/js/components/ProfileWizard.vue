@@ -97,7 +97,7 @@ let timer = null;
 let asked = 0;
 onBeforeUnmount(() => clearTimeout(timer));
 watch(
-  [payload, name, previewMac],
+  [payload, name, previewMac, step],
   () => {
     clearTimeout(timer);
     if (step.value === "kind") return;
