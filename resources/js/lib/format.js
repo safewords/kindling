@@ -35,13 +35,19 @@ export function ago(iso) {
   const then = new Date(iso);
   if (Number.isNaN(then.getTime())) return "—";
 
-  let delta = (then.getTime() - Math.max(clock.value, Date.now())) / 1000;
-  for (const [unit, size] of STEPS) {
-    if (Math.abs(delta) < size) return RELATIVE.format(Math.round(delta), unit);
-    delta /= size;
+  // Never in the future: a server a minute ahead of this browser would have a
+  // machine booting "in 1 minute".
+  let delta = Math.min(0, then.getTime() - Math.max(clock.value, Date.now())) / 1000;
+  let step = 0;
+  while (Math.abs(Math.round(delta)) >= STEPS[step][1]) {
+    delta /= STEPS[step][1];
+    step += 1;
   }
-  return then.toLocaleDateString();
+  return RELATIVE.format(Math.round(delta), STEPS[step][0]);
 }
+
+/** "1 machine", "3 machines". */
+export const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** The full timestamp, for a tooltip beside the relative one. */
 export function exact(iso) {
@@ -50,24 +56,17 @@ export function exact(iso) {
   return Number.isNaN(then.getTime()) ? "" : then.toLocaleString();
 }
 
-export function bytes(n) {
-  if (!Number.isFinite(n)) return "—";
-  const units = ["B", "KB", "MB", "GB"];
-  let value = n;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${value < 10 && unit > 0 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`;
+/**
+ * The boot log as just loaded, plus any row that came over the live feed while
+ * it was loading: those are newer than anything in the answer.
+ */
+export function mergeLog(shown, loaded, keep) {
+  const newest = loaded[0]?.id ?? 0;
+  return [...shown.filter((row) => row.id > newest), ...loaded].slice(0, keep);
 }
 
-/** Title-case a kebab or snake identifier for a heading. */
-export function humanise(text) {
-  return String(text || "")
-    .replace(/[-_]/g, " ")
-    .replace(/^\w/, (c) => c.toUpperCase());
-}
+/** A comma-separated list as somebody types it, without blanks or repeats. */
+export const words = (text) => [...new Set(text.split(",").map((word) => word.trim()).filter(Boolean))];
 
 /**
  * The colour a boot event is drawn in.
