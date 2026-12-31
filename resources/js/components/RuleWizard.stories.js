@@ -49,7 +49,7 @@ export const New = {
     await expect(await screen.findByText(/night-installs ← here/)).toBeVisible();
 
     await userEvent.click(press("Next"));
-    await expect(await screen.findByText(/would boot something different next time/)).toHaveTextContent("1 machine would");
+    await expect(await screen.findByText(/would boot something different next time/)).toHaveTextContent("2 machines would");
     await userEvent.click(press("Back"));
     await userEvent.click(press("Next"));
     await waitFor(() => expect(press("Add the rule")).toBeEnabled());

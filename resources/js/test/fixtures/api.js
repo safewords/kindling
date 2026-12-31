@@ -225,12 +225,12 @@ export const decision = (changes = {}, extra = {}) => ({
 export const impact = (changes = {}) => ({
   ok: true,
   hosts: 4,
-  fires: 2,
-  changes: 1,
+  fires: 3,
+  changes: 2,
   rows: [
     impactRow({ mac: "02:00:00:11:22:01", hostname: "lab-01", before: "local-disk", after: "ubuntu-2404", fires: true, changed: true }),
     impactRow({ mac: "02:00:00:11:22:02", hostname: null, product: "Rack 200", before: "local-disk", after: "local-disk", fires: true, overridden: true }),
-    impactRow({ mac: "02:00:00:11:22:03", hostname: null, product: null, vendor: "Sample Servers", before: null, after: null }),
+    impactRow({ mac: "02:00:00:11:22:03", hostname: null, product: null, vendor: "Sample Servers", before: null, after: null, fires: true }),
     impactRow({ mac: "02:00:00:11:22:04", hostname: null, product: null, vendor: "Sample Servers", before: "rescue", after: null, changed: true }),
   ],
   ...changes,
