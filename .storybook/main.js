@@ -3,6 +3,7 @@ export default {
   framework: "@storybook/vue3-vite",
   stories: ["../resources/js/**/*.mdx", "../resources/js/**/*.stories.js"],
   addons: ["@storybook/addon-docs", "@storybook/addon-a11y", "@storybook/addon-vitest"],
+  storySorts: [{ order: ["Guide", "App", "Pages", "Policy", "Machines", "Parts"], method: "alphabetical" }],
   core: { disableTelemetry: true, disableWhatsNewNotifications: true },
   viteFinal(config) {
     // The Rust server's half of vite.config.js: its dev-server marker file, and

@@ -53,7 +53,6 @@ export default {
         tablet: { name: "Tablet", styles: { width: "768px", height: "1024px" } },
       },
     },
-    options: { storySort: { order: ["Guide", "App", "Pages", "Policy", "Machines", "Parts"] } },
   },
   decorators: [
     // A component's notices belong to the shell. A story about the shell has them already.
