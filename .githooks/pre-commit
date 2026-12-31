@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# The admin interface's tests, stories, accessibility, 100 % coverage and build.
+# See docs/features/storybook.md. The Rust checks are CI's.
+exec "$(git rev-parse --show-toplevel)/.storybook/kit/pre-commit.sh"

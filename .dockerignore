@@ -9,3 +9,12 @@ tftproot
 kindling.toml
 .git
 .idea
+coverage
+storybook-static
+# The interface's tests and Storybook. The image builds only what it ships.
+.storybook
+vitest.config.js
+resources/js/**/*.stories.js
+resources/js/**/*.test.js
+resources/js/**/*.mdx
+resources/js/test

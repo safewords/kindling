@@ -1,0 +1,782 @@
+{
+  "facts": [
+    {
+      "name": "mac",
+      "label": "MAC address",
+      "type": "text",
+      "help": "The hardware address, lowercase and colon-separated.",
+      "example": "02:00:00:*",
+      "keyed": false,
+      "known_at": "always",
+      "group": "Identity",
+      "operators": [
+        "glob",
+        "equals",
+        "not_equals",
+        "in",
+        "not_in",
+        "not_glob",
+        "contains",
+        "starts_with",
+        "ends_with",
+        "regex",
+        "exists",
+        "missing"
+      ]
+    },
+    {
+      "name": "oui",
+      "label": "OUI (vendor prefix)",
+      "type": "oui",
+      "help": "The first three octets of the address — the part IEEE assigns to a manufacturer. Any spelling works: 02:00:00, 020000, 02-00-00.",
+      "example": "02:00:00",
+      "keyed": false,
+      "known_at": "always",
+      "group": "Identity",
+      "operators": [
+        "in",
+        "not_in"
+      ]
+    },
+    {
+      "name": "vendor",
+      "label": "Vendor",
+      "type": "text",
+      "help": "Resolved from the OUI, or from SMBIOS when the OUI is unknown.",
+      "example": "Dell*",
+      "keyed": false,
+      "known_at": "always",
+      "group": "Identity",
+      "operators": [
+        "glob",
+        "equals",
+        "not_equals",
+        "in",
+        "not_in",
+        "not_glob",
+        "contains",
+        "starts_with",
+        "ends_with",
+        "regex",
+        "exists",
+        "missing"
+      ]
+    },
+    {
+      "name": "device_class",
+      "label": "Device class",
+      "type": "choice",
+      "help": "Inferred from the address. `network` is switches and access points — the ones that must never be handed an installer.",
+      "example": "physical",
+      "keyed": false,
+      "known_at": "always",
+      "group": "Identity",
+      "operators": [
+        "in",
+        "not_in",
+        "equals",
+        "not_equals"
+      ],
+      "choices": [
+        "physical",
+        "virtual",
+        "sbc",
+        "network",
+        "unknown"
+      ]
+    },
+    {
+      "name": "hostname",
+      "label": "Hostname",
+      "type": "text",
+      "help": "DHCP option 12, when the machine sends one.",
+      "example": "lab-*",
+      "keyed": false,
+      "known_at": "always",
+      "group": "Identity",
+      "operators": [
+        "glob",
+        "equals",
+        "not_equals",
+        "in",
+        "not_in",
+        "not_glob",
+        "contains",
+        "starts_with",
+        "ends_with",
+        "regex",
+        "exists",
+        "missing"
+      ]
+    },
+    {
+      "name": "uuid",
+      "label": "SMBIOS UUID",
+      "type": "text",
+      "help": "DHCP option 97.",
+      "example": "4c4c4544-*",
+      "keyed": false,
+      "known_at": "always",
+      "group": "Identity",
+      "operators": [
+        "glob",
+        "equals",
+        "not_equals",
+        "in",
+        "not_in",
+        "not_glob",
+        "contains",
+        "starts_with",
+        "ends_with",
+        "regex",
+        "exists",
+        "missing"
+      ]
+    },
+    {
+      "name": "manufacturer",
+      "label": "Manufacturer",
+      "type": "text",
+      "help": "From SMBIOS, so only known once iPXE is running — a rule on this never fires at the DHCP stage.",
+      "example": "Dell Inc.",
+      "keyed": false,
+      "known_at": "ipxe",
+      "group": "Hardware",
+      "operators": [
+        "glob",
+        "equals",
+        "not_equals",
+        "in",
+        "not_in",
+        "not_glob",
+        "contains",
+        "starts_with",
+        "ends_with",
+        "regex",
+        "exists",
+        "missing"
+      ]
+    },
+    {
+      "name": "product",
+      "label": "Product / model",
+      "type": "text",
+      "help": "From SMBIOS. Use a glob: model numbers come with suffixes.",
+      "example": "PowerEdge R6*",
+      "keyed": false,
+      "known_at": "ipxe",
+      "group": "Hardware",
+      "operators": [
+        "glob",
+        "equals",
+        "not_equals",
+        "in",
+        "not_in",
+        "not_glob",
+        "contains",
+        "starts_with",
+        "ends_with",
+        "regex",
+        "exists",
+        "missing"
+      ]
+    },
+    {
+      "name": "serial",
+      "label": "Serial number",
+      "type": "text",
+      "help": "From SMBIOS.",
+      "example": "EXAMPLE7",
+      "keyed": false,
+      "known_at": "ipxe",
+      "group": "Hardware",
+      "operators": [
+        "glob",
+        "equals",
+        "not_equals",
+        "in",
+        "not_in",
+        "not_glob",
+        "contains",
+        "starts_with",
+        "ends_with",
+        "regex",
+        "exists",
+        "missing"
+      ]
+    },
+    {
+      "name": "asset",
+      "label": "Asset tag",
+      "type": "text",
+      "help": "From SMBIOS.",
+      "example": "ASSET-0001",
+      "keyed": false,
+      "known_at": "ipxe",
+      "group": "Hardware",
+      "operators": [
+        "glob",
+        "equals",
+        "not_equals",
+        "in",
+        "not_in",
+        "not_glob",
+        "contains",
+        "starts_with",
+        "ends_with",
+        "regex",
+        "exists",
+        "missing"
+      ]
+    },
+    {
+      "name": "platform",
+      "label": "Firmware platform",
+      "type": "text",
+      "help": "iPXE's `${platform}`: `pcbios` or `efi`.",
+      "example": "efi",
+      "keyed": false,
+      "known_at": "ipxe",
+      "group": "Hardware",
+      "operators": [
+        "glob",
+        "equals",
+        "not_equals",
+        "in",
+        "not_in",
+        "not_glob",
+        "contains",
+        "starts_with",
+        "ends_with",
+        "regex",
+        "exists",
+        "missing"
+      ]
+    },
+    {
+      "name": "arch",
+      "label": "Architecture",
+      "type": "arch",
+      "help": "A label (`x64-uefi`), a family (`arm64`), a firmware (`uefi`, `bios`), `http`/`tftp`, or the raw option 93 number.",
+      "example": "x64-uefi",
+      "keyed": false,
+      "known_at": "always",
+      "group": "Boot",
+      "operators": [
+        "in",
+        "not_in"
+      ]
+    },
+    {
+      "name": "stage",
+      "label": "Boot stage",
+      "type": "choice",
+      "help": "Which half of the boot is asking: `firmware` is the DHCP exchange, `ipxe` is the script request.",
+      "example": "ipxe",
+      "keyed": false,
+      "known_at": "always",
+      "group": "Boot",
+      "operators": [
+        "in",
+        "not_in",
+        "equals",
+        "not_equals"
+      ],
+      "choices": [
+        "firmware",
+        "ipxe"
+      ]
+    },
+    {
+      "name": "ipxe",
+      "label": "iPXE is asking",
+      "type": "bool",
+      "help": "True once the machine is running iPXE rather than its own firmware.",
+      "example": "true",
+      "keyed": false,
+      "known_at": "always",
+      "group": "Boot",
+      "operators": [
+        "is"
+      ]
+    },
+    {
+      "name": "ipxe_build",
+      "label": "iPXE build",
+      "type": "choice",
+      "help": "Whose iPXE: `own` is this project's build, `unidentified` any other.",
+      "example": "own",
+      "keyed": false,
+      "known_at": "always",
+      "group": "Boot",
+      "operators": [
+        "in",
+        "not_in",
+        "equals",
+        "not_equals"
+      ],
+      "choices": [
+        "not-ipxe",
+        "unidentified",
+        "own"
+      ]
+    },
+    {
+      "name": "http_boot",
+      "label": "HTTP boot",
+      "type": "bool",
+      "help": "The firmware asked over HTTP rather than TFTP.",
+      "example": "true",
+      "keyed": false,
+      "known_at": "always",
+      "group": "Boot",
+      "operators": [
+        "is"
+      ]
+    },
+    {
+      "name": "vendor_class",
+      "label": "Vendor class (opt. 60)",
+      "type": "text",
+      "help": "DHCP option 60, as the firmware sends it.",
+      "example": "PXEClient:Arch:00007*",
+      "keyed": false,
+      "known_at": "always",
+      "group": "Boot",
+      "operators": [
+        "glob",
+        "equals",
+        "not_equals",
+        "in",
+        "not_in",
+        "not_glob",
+        "contains",
+        "starts_with",
+        "ends_with",
+        "regex",
+        "exists",
+        "missing"
+      ]
+    },
+    {
+      "name": "user_class",
+      "label": "User class (opt. 77)",
+      "type": "text",
+      "help": "DHCP option 77. iPXE puts its own name here.",
+      "example": "iPXE*",
+      "keyed": false,
+      "known_at": "always",
+      "group": "Boot",
+      "operators": [
+        "glob",
+        "equals",
+        "not_equals",
+        "in",
+        "not_in",
+        "not_glob",
+        "contains",
+        "starts_with",
+        "ends_with",
+        "regex",
+        "exists",
+        "missing"
+      ]
+    },
+    {
+      "name": "network",
+      "label": "Network",
+      "type": "address",
+      "help": "The relay's address if the request was relayed, otherwise the client's own — the address that says which network a machine is on.",
+      "example": "192.0.2.0/24",
+      "keyed": false,
+      "known_at": "always",
+      "group": "Network",
+      "operators": [
+        "in_subnet",
+        "not_in_subnet",
+        "equals",
+        "exists",
+        "missing"
+      ]
+    },
+    {
+      "name": "client_ip",
+      "label": "Client address",
+      "type": "address",
+      "help": "The machine's own address, once it has one.",
+      "example": "192.0.2.0/25",
+      "keyed": false,
+      "known_at": "always",
+      "group": "Network",
+      "operators": [
+        "in_subnet",
+        "not_in_subnet",
+        "equals",
+        "exists",
+        "missing"
+      ]
+    },
+    {
+      "name": "relay_ip",
+      "label": "Relay address",
+      "type": "address",
+      "help": "The DHCP relay (giaddr) the request came through.",
+      "example": "192.0.2.1",
+      "keyed": false,
+      "known_at": "firmware",
+      "group": "Network",
+      "operators": [
+        "in_subnet",
+        "not_in_subnet",
+        "equals",
+        "exists",
+        "missing"
+      ]
+    },
+    {
+      "name": "tag",
+      "label": "Tags",
+      "type": "tags",
+      "help": "Labels on the machine in the inventory, plus any an earlier rule in this evaluation added.",
+      "example": "hold",
+      "keyed": false,
+      "known_at": "always",
+      "group": "Inventory",
+      "operators": [
+        "has_any",
+        "has_all",
+        "has_none",
+        "empty",
+        "not_empty"
+      ]
+    },
+    {
+      "name": "known",
+      "label": "Has booted here before",
+      "type": "bool",
+      "help": "`false` is how 'image anything new' is written. It is the boot counter, not the existence of a row, so it stays false for the whole of a first boot.",
+      "example": "false",
+      "keyed": false,
+      "known_at": "always",
+      "group": "Inventory",
+      "operators": [
+        "is"
+      ]
+    },
+    {
+      "name": "boot_count",
+      "label": "Boots so far",
+      "type": "number",
+      "help": "How many times this machine has been handed a script here.",
+      "example": "3",
+      "keyed": false,
+      "known_at": "always",
+      "group": "Inventory",
+      "operators": [
+        "gte",
+        "lte",
+        "eq",
+        "ne",
+        "gt",
+        "lt",
+        "between"
+      ]
+    },
+    {
+      "name": "time",
+      "label": "Time of day",
+      "type": "time",
+      "help": "A window of the day, in UTC shifted by the policy's timezone offset. Wraps midnight, so 22:00–06:00 is one window.",
+      "example": "22:00-06:00",
+      "keyed": false,
+      "known_at": "always",
+      "group": "Time",
+      "operators": [
+        "between",
+        "not_between"
+      ]
+    },
+    {
+      "name": "weekday",
+      "label": "Day of the week",
+      "type": "weekday",
+      "help": "`mon`…`sun`, or `weekday` / `weekend`.",
+      "example": "weekend",
+      "keyed": false,
+      "known_at": "always",
+      "group": "Time",
+      "operators": [
+        "in",
+        "not_in"
+      ],
+      "choices": [
+        "mon",
+        "tue",
+        "wed",
+        "thu",
+        "fri",
+        "sat",
+        "sun",
+        "weekday",
+        "weekend"
+      ]
+    },
+    {
+      "name": "var",
+      "label": "Variable",
+      "type": "text",
+      "help": "A variable an earlier rule set with its `set` action. How one rule classifies a machine and a later one acts on the class.",
+      "example": "server",
+      "keyed": true,
+      "known_at": "always",
+      "group": "Variables",
+      "operators": [
+        "glob",
+        "equals",
+        "not_equals",
+        "in",
+        "not_in",
+        "not_glob",
+        "contains",
+        "starts_with",
+        "ends_with",
+        "regex",
+        "exists",
+        "missing"
+      ]
+    }
+  ],
+  "operators": {
+    "between": {
+      "label": "is between",
+      "value": "two bounds, inclusive",
+      "takes_value": true
+    },
+    "contains": {
+      "label": "contains",
+      "value": "one or more fragments",
+      "takes_value": true
+    },
+    "empty": {
+      "label": "are empty",
+      "value": "nothing",
+      "takes_value": false
+    },
+    "ends_with": {
+      "label": "ends with",
+      "value": "one or more suffixes",
+      "takes_value": true
+    },
+    "eq": {
+      "label": "=",
+      "value": "a whole number",
+      "takes_value": true
+    },
+    "equals": {
+      "label": "is",
+      "value": "a value (case-insensitive)",
+      "takes_value": true
+    },
+    "exists": {
+      "label": "is known",
+      "value": "nothing",
+      "takes_value": false
+    },
+    "glob": {
+      "label": "matches",
+      "value": "one or more patterns; `*` is any run, `?` one character",
+      "takes_value": true
+    },
+    "gt": {
+      "label": ">",
+      "value": "a whole number",
+      "takes_value": true
+    },
+    "gte": {
+      "label": "≥",
+      "value": "a whole number",
+      "takes_value": true
+    },
+    "has_all": {
+      "label": "include all of",
+      "value": "one or more tags",
+      "takes_value": true
+    },
+    "has_any": {
+      "label": "include any of",
+      "value": "one or more tags",
+      "takes_value": true
+    },
+    "has_none": {
+      "label": "include none of",
+      "value": "one or more tags",
+      "takes_value": true
+    },
+    "in": {
+      "label": "is one of",
+      "value": "a list of values",
+      "takes_value": true
+    },
+    "in_subnet": {
+      "label": "is in",
+      "value": "one or more networks in CIDR form",
+      "takes_value": true
+    },
+    "is": {
+      "label": "is",
+      "value": "yes or no",
+      "takes_value": true
+    },
+    "lt": {
+      "label": "<",
+      "value": "a whole number",
+      "takes_value": true
+    },
+    "lte": {
+      "label": "≤",
+      "value": "a whole number",
+      "takes_value": true
+    },
+    "missing": {
+      "label": "is unknown",
+      "value": "nothing",
+      "takes_value": false
+    },
+    "ne": {
+      "label": "≠",
+      "value": "a whole number",
+      "takes_value": true
+    },
+    "not_between": {
+      "label": "is outside",
+      "value": "two bounds",
+      "takes_value": true
+    },
+    "not_empty": {
+      "label": "are not empty",
+      "value": "nothing",
+      "takes_value": false
+    },
+    "not_equals": {
+      "label": "is not",
+      "value": "a value (case-insensitive)",
+      "takes_value": true
+    },
+    "not_glob": {
+      "label": "does not match",
+      "value": "one or more patterns",
+      "takes_value": true
+    },
+    "not_in": {
+      "label": "is none of",
+      "value": "a list of values",
+      "takes_value": true
+    },
+    "not_in_subnet": {
+      "label": "is not in",
+      "value": "one or more networks in CIDR form",
+      "takes_value": true
+    },
+    "regex": {
+      "label": "matches the regex",
+      "value": "one or more regular expressions (case-insensitive)",
+      "takes_value": true
+    },
+    "starts_with": {
+      "label": "starts with",
+      "value": "one or more prefixes",
+      "takes_value": true
+    }
+  },
+  "profile_kinds": [
+    {
+      "kind": "kernel",
+      "label": "Kernel and initrd",
+      "help": "The common case: a kernel, its initrds and a command line. This server writes the iPXE."
+    },
+    {
+      "kind": "script",
+      "label": "iPXE script",
+      "help": "Verbatim iPXE, for when the generated version is not enough."
+    },
+    {
+      "kind": "menu",
+      "label": "Menu",
+      "help": "A list of other profiles for somebody standing at the machine, with a timeout and a default."
+    },
+    {
+      "kind": "local",
+      "label": "Boot the local disk",
+      "help": "Stop network booting and hand control back to the disk. What most machines should do most of the time."
+    },
+    {
+      "kind": "ignore",
+      "label": "Do not answer",
+      "help": "This server stays silent: for hardware with its own boot server, or that must never be touched."
+    }
+  ],
+  "placeholders": [
+    "server",
+    "base",
+    "boot",
+    "mac",
+    "mac-hyphenless",
+    "oui",
+    "arch",
+    "arch-code",
+    "uuid",
+    "hostname",
+    "vendor",
+    "device-class",
+    "manufacturer",
+    "product",
+    "serial",
+    "asset",
+    "platform",
+    "tags",
+    "var.<name>"
+  ],
+  "architectures": [
+    "bios",
+    "nec-pc98",
+    "ia64",
+    "alpha",
+    "arc-x86",
+    "lean-client",
+    "x86-uefi",
+    "x64-uefi",
+    "xscale-uefi",
+    "x64-uefi",
+    "arm32-uefi",
+    "arm64-uefi",
+    "powerpc-ofw",
+    "powerpc-epapr",
+    "power-opal",
+    "x86-uefi-http",
+    "x64-uefi-http",
+    "ebc-http",
+    "arm32-uefi-http",
+    "arm64-uefi-http",
+    "bios-http",
+    "arm32-uboot",
+    "arm64-uboot",
+    "arm32-uboot-http",
+    "arm64-uboot-http",
+    "riscv32-uefi",
+    "riscv32-uefi-http",
+    "riscv64-uefi",
+    "riscv64-uefi-http",
+    "riscv128-uefi",
+    "riscv128-uefi-http",
+    "s390-basic",
+    "s390-extended",
+    "mips32-uefi",
+    "mips64-uefi",
+    "sunway32-uefi",
+    "sunway64-uefi",
+    "loongarch32-uefi",
+    "loongarch32-uefi-http",
+    "loongarch64-uefi",
+    "loongarch64-uefi-http"
+  ]
+}
